@@ -367,6 +367,7 @@ export default function UserManagement() {
         role: u.role ? (u.role.charAt(0).toUpperCase() + u.role.slice(1).toLowerCase()) : 'Buyer',
         status: u.isActive !== false ? 'Active' : 'Suspended',
         isActive: u.isActive !== false,
+        isEmailVerified: Boolean(u.isEmailVerified),
         profileImage: u.profileImage || u.profile_image || u.avatar || u.image || u.photo || u.profilePic || u.picture || u.avatarUrl || u.userImage || (u.user?.profileImage) || (u.user?.avatar) || '',
         joined: u.createdAt ? new Date(u.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent',
         createdAt: u.createdAt,
@@ -869,7 +870,7 @@ export default function UserManagement() {
             <thead>
               <tr>
                 <th>User Details</th>
-                <th>Preferred Role</th>
+                <th>Email Verified</th>
                 <th>Phone Number</th>
                 <th>Joined Date</th>
                 <th>Status</th>
@@ -906,8 +907,8 @@ export default function UserManagement() {
                         </div>
                       </td>
                       <td>
-                        <span className={`badge ${user.role === 'Buyer' ? 'badge-primary' : 'badge-info'}`}>
-                          {user.role}
+                        <span className={`badge ${user.isEmailVerified ? 'badge-success' : 'badge-warning'}`}>
+                          {user.isEmailVerified ? 'Verified' : 'Unverified'}
                         </span>
                       </td>
                       <td style={{ color: 'var(--text-secondary)', fontSize: '0.8125rem' }}>
@@ -935,13 +936,7 @@ export default function UserManagement() {
                           >
                             <Edit2 size={15} />
                           </button>
-                          <button
-                            className="btn btn-ghost btn-sm btn-icon"
-                            onClick={() => handlePasswordReset(user)}
-                            title="Send Password Reset"
-                          >
-                            <KeyRound size={15} />
-                          </button>
+                         
                           <button
                             className={`btn btn-ghost btn-sm btn-icon ${user.status === 'Active' ? 'text-danger' : 'text-success'}`}
                             onClick={() => handleToggleStatus(user)}
@@ -1750,7 +1745,7 @@ export default function UserManagement() {
                           fontWeight: 700
                         }}
                       >
-                        {savedProperties.length || recentlyViewed.length || 0}
+                        {savedProperties.length}
                       </span>
                     </button>
 
@@ -1826,16 +1821,6 @@ export default function UserManagement() {
                                 </div>
                                 <div style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: '0.25rem' }}>
                                   {totalMatchedProperties}
-                                </div>
-                              </div>
-
-                              <div style={{ background: '#faf8f5', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '0.85rem 1rem', minWidth: 0, boxSizing: 'border-box' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
-                                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>AI Chat Usage</span>
-                                  <Bot size={16} color="#0284c7" style={{ flexShrink: 0 }} />
-                                </div>
-                                <div style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: '0.25rem' }}>
-                                  {aiChatUsage?.count ?? 0} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-muted)' }}>chats</span>
                                 </div>
                               </div>
 

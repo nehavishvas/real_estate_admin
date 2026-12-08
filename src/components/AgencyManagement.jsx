@@ -184,20 +184,46 @@ export default function AgencyManagement() {
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
   };
 
+  // Validate and normalize optional website URLs (allows https://, http://, www., or bare domain)
+  const normalizeAndValidateWebsite = (rawUrl) => {
+    const trimmed = (rawUrl || '').trim();
+    if (!trimmed) return { valid: true, value: '' };
+
+    const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    try {
+      const parsed = new URL(withProtocol);
+      if (!parsed.hostname || !parsed.hostname.includes('.') || /\s/.test(trimmed)) {
+        return { valid: false, value: trimmed };
+      }
+      return { valid: true, value: withProtocol };
+    } catch {
+      return { valid: false, value: trimmed };
+    }
+  };
+
   // Dedicated Agency Logo Component with resilient multi-level fallback
   function AgencyLogo({ src, name, size = 48, style = {} }) {
     const [hasError, setHasError] = useState(false);
     const [isLoaded, setIsLoaded] = useState(false);
+    const imgRef = useRef(null);
+    const formattedUrl = getLogoUrl(src);
 
     useEffect(() => {
       setHasError(false);
-      setIsLoaded(false);
-    }, [src]);
+      if (imgRef.current && imgRef.current.complete) {
+        if (imgRef.current.naturalWidth > 0) {
+          setIsLoaded(true);
+        } else {
+          setHasError(true);
+        }
+      } else {
+        setIsLoaded(false);
+      }
+    }, [formattedUrl]);
 
     const cleanName = (name || '').trim();
     const isRemax = /re\/?max/i.test(cleanName);
     const isCentury21 = /century\s*21/i.test(cleanName);
-    const formattedUrl = getLogoUrl(src);
 
     // Fallback UI if no url or image load failed
     if (!formattedUrl || hasError) {
@@ -317,6 +343,8 @@ export default function AgencyManagement() {
         }}
       >
         <img
+          ref={imgRef}
+          key={formattedUrl}
           src={formattedUrl}
           alt={name || 'Agency Logo'}
           style={{
@@ -359,11 +387,11 @@ export default function AgencyManagement() {
         const t = c?.data?.accessToken || c?.data?.token || c?.accessToken || c?.token;
         if (t) return t;
       }
-    } catch {}
+    } catch { }
     try {
       const directToken = getCookie('token');
       if (directToken) return directToken;
-    } catch {}
+    } catch { }
     try {
       const ls = localStorage.getItem('klever_admin_session');
       if (ls) {
@@ -371,11 +399,11 @@ export default function AgencyManagement() {
         const t = parsed?.data?.accessToken || parsed?.token || parsed?.accessToken;
         if (t) return t;
       }
-    } catch {}
+    } catch { }
     try {
       const rawLsToken = localStorage.getItem('token');
       if (rawLsToken) return rawLsToken;
-    } catch {}
+    } catch { }
     return '';
   }, [adminUser?.token]);
 
@@ -468,7 +496,7 @@ export default function AgencyManagement() {
                 paginationObj = respData.pagination || null;
                 break;
               }
-            } catch (e) {}
+            } catch (e) { }
           }
         } else {
           throw err;
@@ -617,7 +645,7 @@ export default function AgencyManagement() {
             res = await axios.put(endpoint, { isActive: nextActive }, { headers });
             ok = true;
             break;
-          } catch (e) {}
+          } catch (e) { }
         }
         if (!ok) throw err;
       }
@@ -684,7 +712,7 @@ export default function AgencyManagement() {
             };
           });
         }
-      } catch (syncErr) {}
+      } catch (syncErr) { }
 
       fetchAgencies(currentPage, limit, searchTerm);
 
@@ -804,6 +832,16 @@ export default function AgencyManagement() {
       toast.error('XML Feed URL is required');
       return;
     }
+    if (!addForm.administratorEmail.trim()) {
+      toast.error('Administrator email is required');
+      return;
+    }
+
+    const websiteCheck = normalizeAndValidateWebsite(addForm.website);
+    if (!websiteCheck.valid) {
+      toast.error('Please enter a valid website URL (e.g. www.example.com or https://example.com)');
+      return;
+    }
 
     try {
       setAddLoading(true);
@@ -823,10 +861,8 @@ export default function AgencyManagement() {
       // 4. xmlFeedUrl * (Required)
       formData.append('xmlFeedUrl', addForm.xmlFeedUrl.trim());
 
-      // 5. administratorEmail (Optional)
-      if (addForm.administratorEmail && addForm.administratorEmail.trim()) {
-        formData.append('administratorEmail', addForm.administratorEmail.trim());
-      }
+      // 5. administratorEmail * (Required)
+      formData.append('administratorEmail', addForm.administratorEmail.trim());
       // 6. description
       if (addForm.description && addForm.description.trim()) {
         formData.append('description', addForm.description.trim());
@@ -836,8 +872,8 @@ export default function AgencyManagement() {
         formData.append('logo', addForm.logoFile);
       }
       // 8. website
-      if (addForm.website && addForm.website.trim()) {
-        formData.append('website', addForm.website.trim());
+      if (websiteCheck.value) {
+        formData.append('website', websiteCheck.value);
       }
       // 9. corporateWhatsapp
       if (addForm.corporateWhatsapp && addForm.corporateWhatsapp.trim()) {
@@ -921,7 +957,7 @@ export default function AgencyManagement() {
     setFormIsActive(agency.isActive !== false);
     setFormIsVerified(agency.isVerified === true);
     setFormAgentSeatsLimit(agency.agentSeatsLimit !== undefined && agency.agentSeatsLimit !== null ? agency.agentSeatsLimit : 10);
-    
+
     // Set Tier ID
     const currentTierId = agency.tier?._id || agency.tier || '';
     setFormTierId(currentTierId);
@@ -971,7 +1007,29 @@ export default function AgencyManagement() {
     if (!agencyId) return;
 
     if (!formName.trim()) {
-      toast.error('Please provide an agency commercial name');
+      toast.error('Agency commercial name is required');
+      return;
+    }
+    if (!formAdministratorName.trim()) {
+      toast.error('Administrator name is required');
+      return;
+    }
+    if (!formAdministratorPhone.trim()) {
+      toast.error('Administrator phone is required');
+      return;
+    }
+    if (!formXmlFeedUrl.trim()) {
+      toast.error('XML Feed URL is required');
+      return;
+    }
+    if (!formAdministratorEmail.trim()) {
+      toast.error('Administrator email is required');
+      return;
+    }
+
+    const websiteCheck = normalizeAndValidateWebsite(formWebsite);
+    if (!websiteCheck.valid) {
+      toast.error('Please enter a valid website URL (e.g. www.example.com or https://example.com)');
       return;
     }
 
@@ -990,27 +1048,20 @@ export default function AgencyManagement() {
         // Multipart payload with logo file
         const formData = new FormData();
         formData.append('name', formName.trim());
-        if (formAdministratorName.trim()) formData.append('administratorName', formAdministratorName.trim());
-        if (formAdministratorPhone.trim()) formData.append('administratorPhone', formAdministratorPhone.trim());
-        if (formAdministratorEmail.trim()) formData.append('administratorEmail', formAdministratorEmail.trim());
+        formData.append('administratorName', formAdministratorName.trim());
+        formData.append('administratorPhone', formAdministratorPhone.trim());
+        formData.append('xmlFeedUrl', formXmlFeedUrl.trim());
+        formData.append('administratorEmail', formAdministratorEmail.trim());
         formData.append('description', formDescription.trim());
-        formData.append('website', formWebsite.trim());
-        formData.append('corporateEmail', formCorporateEmail.trim());
-        formData.append('corporateCallCenterPhone', formCorporateCallCenterPhone.trim());
+        formData.append('logo', formLogoFile);
+        formData.append('website', websiteCheck.value);
         formData.append('corporateWhatsapp', formCorporateWhatsapp.trim());
         formData.append('country', formCountry.trim());
         formData.append('region', formRegion.trim());
         formData.append('town', formTown.trim());
         formData.append('brandColorHex', formBrandColorHex.trim());
         if (formTierId) formData.append('tier', formTierId);
-        formData.append('isFoundingSponsor', formIsFoundingSponsor ? 'true' : 'false');
         formData.append('agentSeatsLimit', seatsLimitNum);
-        formData.append('xmlFeedUrl', formXmlFeedUrl.trim());
-        formData.append('autoSyncEnabled', formAutoSyncEnabled ? 'true' : 'false');
-        formData.append('syncSchedule', formSyncSchedule);
-        formData.append('isActive', formIsActive ? 'true' : 'false');
-        formData.append('isVerified', formIsVerified ? 'true' : 'false');
-        formData.append('logo', formLogoFile);
 
         try {
           res = await axios.put(`${baseUrl}/admin/agency/${agencyId}`, formData, {
@@ -1028,29 +1079,22 @@ export default function AgencyManagement() {
           });
         }
       } else {
-        // JSON payload matching Swagger schema
+        // JSON payload matching Add Agency fields
         const jsonPayload = {
           name: formName.trim(),
-          ...(formAdministratorName.trim() ? { administratorName: formAdministratorName.trim() } : {}),
-          ...(formAdministratorPhone.trim() ? { administratorPhone: formAdministratorPhone.trim() } : {}),
+          administratorName: formAdministratorName.trim(),
+          administratorPhone: formAdministratorPhone.trim(),
+          xmlFeedUrl: formXmlFeedUrl.trim(),
           ...(formAdministratorEmail.trim() ? { administratorEmail: formAdministratorEmail.trim() } : {}),
           description: formDescription.trim(),
-          website: formWebsite.trim(),
-          corporateEmail: formCorporateEmail.trim(),
-          corporateCallCenterPhone: formCorporateCallCenterPhone.trim(),
+          website: websiteCheck.value,
           corporateWhatsapp: formCorporateWhatsapp.trim(),
           country: formCountry.trim(),
           region: formRegion.trim(),
           town: formTown.trim(),
           brandColorHex: formBrandColorHex.trim(),
           tier: formTierId || undefined,
-          isFoundingSponsor: Boolean(formIsFoundingSponsor),
           agentSeatsLimit: seatsLimitNum,
-          xmlFeedUrl: formXmlFeedUrl.trim(),
-          autoSyncEnabled: Boolean(formAutoSyncEnabled),
-          syncSchedule: formSyncSchedule,
-          isActive: Boolean(formIsActive),
-          isVerified: Boolean(formIsVerified),
           ...(formLogoUrl ? { logo: formLogoUrl } : {})
         };
 
@@ -1083,21 +1127,14 @@ export default function AgencyManagement() {
             ...a,
             name: formName.trim(),
             description: formDescription.trim(),
-            website: formWebsite.trim(),
-            corporateEmail: formCorporateEmail.trim(),
-            corporateCallCenterPhone: formCorporateCallCenterPhone.trim(),
+            website: websiteCheck.value,
             corporateWhatsapp: formCorporateWhatsapp.trim(),
             country: formCountry.trim(),
             region: formRegion.trim(),
             town: formTown.trim(),
             brandColorHex: formBrandColorHex.trim(),
-            isFoundingSponsor: Boolean(formIsFoundingSponsor),
-            isVerified: Boolean(formIsVerified),
-            isActive: Boolean(formIsActive),
             agentSeatsLimit: seatsLimitNum,
             xmlFeedUrl: formXmlFeedUrl.trim(),
-            autoSyncEnabled: Boolean(formAutoSyncEnabled),
-            syncSchedule: formSyncSchedule,
             tier: selectedTierObj || a.tier,
             logo: updatedAgencyData?.logo || formLogoPreview || a.logo,
             updatedAt: new Date().toISOString()
@@ -1111,21 +1148,14 @@ export default function AgencyManagement() {
           ...prev,
           name: formName.trim(),
           description: formDescription.trim(),
-          website: formWebsite.trim(),
-          corporateEmail: formCorporateEmail.trim(),
-          corporateCallCenterPhone: formCorporateCallCenterPhone.trim(),
+          website: websiteCheck.value,
           corporateWhatsapp: formCorporateWhatsapp.trim(),
           country: formCountry.trim(),
           region: formRegion.trim(),
           town: formTown.trim(),
           brandColorHex: formBrandColorHex.trim(),
-          isFoundingSponsor: Boolean(formIsFoundingSponsor),
-          isVerified: Boolean(formIsVerified),
-          isActive: Boolean(formIsActive),
           agentSeatsLimit: seatsLimitNum,
           xmlFeedUrl: formXmlFeedUrl.trim(),
-          autoSyncEnabled: Boolean(formAutoSyncEnabled),
-          syncSchedule: formSyncSchedule,
           tier: selectedTierObj || prev.tier,
           logo: updatedAgencyData?.logo || formLogoPreview || prev.logo,
           updatedAt: new Date().toISOString()
@@ -1182,7 +1212,7 @@ export default function AgencyManagement() {
             }
             ok = true;
             break;
-          } catch (e) {}
+          } catch (e) { }
         }
         if (!ok) throw err;
       }
@@ -1497,7 +1527,7 @@ export default function AgencyManagement() {
 
   return (
     <div className="content-body" style={{ animation: 'fadeIn 0.3s ease' }}>
-      
+
       {/* 1. Header and Primary Actions */}
       <div style={{
         display: 'flex',
@@ -2064,314 +2094,314 @@ export default function AgencyManagement() {
             animation: 'fadeIn 0.3s ease'
           }}>
             {paginatedAgencies.map((agency) => {
-            const agencyId = agency._id || agency.id;
-            const logo = getLogoUrl(agency.logo);
-            const tier = agency.tier;
-            const isSponsor = agency.isFoundingSponsor === true;
-            const isVerified = agency.isVerified === true;
-            const isActive = agency.isActive === true;
-            const isOperating = actionLoading === agencyId;
+              const agencyId = agency._id || agency.id;
+              const logo = getLogoUrl(agency.logo);
+              const tier = agency.tier;
+              const isSponsor = agency.isFoundingSponsor === true;
+              const isVerified = agency.isVerified === true;
+              const isActive = agency.isActive === true;
+              const isOperating = actionLoading === agencyId;
 
-            return (
-              <div
-                key={agencyId}
-                className="glass-panel"
-                onClick={() => handleInspectAgency(agency)}
-                style={{
-                  borderRadius: 'var(--radius-md)',
-                  padding: '1.35rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  cursor: 'pointer',
-                  position: 'relative',
-                  border: isSponsor
-                    ? '1px solid rgba(250, 179, 25, 0.45)'
-                    : '1px solid var(--border-color)',
-                  background: isSponsor
-                    ? 'linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(253, 248, 238, 0.85) 100%)'
-                    : 'var(--bg-surface)',
-                  transition: 'all 0.25s ease'
-                }}
-              >
-                {/* Founding Sponsor Ribbon */}
-                {isSponsor && (
-                  <div style={{
-                    position: 'absolute',
-                    top: '12px',
-                    right: '12px',
+              return (
+                <div
+                  key={agencyId}
+                  className="glass-panel"
+                  onClick={() => handleInspectAgency(agency)}
+                  style={{
+                    borderRadius: 'var(--radius-md)',
+                    padding: '1.35rem',
                     display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.25rem',
-                    background: 'linear-gradient(135deg, #fab319 0%, #f59e0b 100%)',
-                    color: '#0a1f39',
-                    padding: '0.2rem 0.6rem',
-                    borderRadius: '20px',
-                    fontSize: '0.68rem',
-                    fontWeight: 800,
-                    letterSpacing: '0.04em',
-                    textTransform: 'uppercase',
-                    boxShadow: '0 2px 8px rgba(250, 179, 25, 0.35)'
-                  }}>
-                    <Sparkles size={11} /> Founding Sponsor
-                  </div>
-                )}
-
-                {/* Top Card: Logo + Name + Verification */}
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.85rem', marginBottom: '1rem', paddingRight: isSponsor ? '100px' : '0' }}>
-                  <AgencyLogo
-                    src={agency.logo}
-                    name={agency.name}
-                    size={52}
-                  />
-
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <h3 style={{
-                      fontSize: '1.05rem',
-                      fontWeight: 700,
-                      color: 'var(--text-primary)',
-                      margin: 0,
-                      lineHeight: '1.3',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap'
-                    }}>
-                      {agency.name || 'Untitled Agency'}
-                    </h3>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.35rem', flexWrap: 'wrap' }}>
-                      {isVerified ? (
-                        <span className="badge badge-success" style={{ fontSize: '0.68rem', padding: '0.15rem 0.5rem' }}>
-                          <CheckCircle2 size={11} /> Verified Agency
-                        </span>
-                      ) : (
-                        <span className="badge" style={{
-                          fontSize: '0.68rem',
-                          padding: '0.15rem 0.5rem',
-                          background: 'rgba(0, 0, 0, 0.05)',
-                          color: 'var(--text-muted)'
-                        }}>
-                          Unverified
-                        </span>
-                      )}
-
-                      <span className={`badge ${isActive ? 'badge-primary' : 'badge-danger'}`} style={{ fontSize: '0.68rem', padding: '0.15rem 0.5rem' }}>
-                        {isActive ? 'Active' : 'Disabled'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Description Snippet */}
-                <p style={{
-                  fontSize: '0.8125rem',
-                  color: 'var(--text-secondary)',
-                  margin: '0 0 1rem 0',
-                  lineHeight: '1.45',
-                  height: '2.9em',
-                  overflow: 'hidden',
-                  display: '-webkit-box',
-                  WebkitLineClamp: 2,
-                  WebkitBoxOrient: 'vertical',
-                  textOverflow: 'ellipsis'
-                }}>
-                  {agency.description || 'No description provided for this real estate agency.'}
-                </p>
-
-                {/* Tier & Privileges Cardlet */}
-                <div style={{
-                  background: 'rgba(10, 31, 57, 0.03)',
-                  border: '1px solid rgba(10, 31, 57, 0.06)',
-                  borderRadius: '10px',
-                  padding: '0.75rem 0.85rem',
-                  marginBottom: '1rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between'
-                }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    flexDirection: 'column',
+                    cursor: 'pointer',
+                    position: 'relative',
+                    border: isSponsor
+                      ? '1px solid rgba(250, 179, 25, 0.45)'
+                      : '1px solid var(--border-color)',
+                    background: isSponsor
+                      ? 'linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(253, 248, 238, 0.85) 100%)'
+                      : 'var(--bg-surface)',
+                    transition: 'all 0.25s ease'
+                  }}
+                >
+                  {/* Founding Sponsor Ribbon */}
+                  {isSponsor && (
                     <div style={{
-                      width: '28px',
-                      height: '28px',
-                      borderRadius: '6px',
-                      background: 'rgba(250, 179, 25, 0.15)',
-                      color: '#b47404',
+                      position: 'absolute',
+                      top: '12px',
+                      right: '12px',
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'center'
+                      gap: '0.25rem',
+                      background: 'linear-gradient(135deg, #fab319 0%, #f59e0b 100%)',
+                      color: '#0a1f39',
+                      padding: '0.2rem 0.6rem',
+                      borderRadius: '20px',
+                      fontSize: '0.68rem',
+                      fontWeight: 800,
+                      letterSpacing: '0.04em',
+                      textTransform: 'uppercase',
+                      boxShadow: '0 2px 8px rgba(250, 179, 25, 0.35)'
                     }}>
-                      <Layers size={15} />
+                      <Sparkles size={11} /> Founding Sponsor
                     </div>
-                    <div>
-                      <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                        {tier?.name || 'Tier 1 — Basic'}
-                      </div>
-                      <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                        Priority: Level {tier?.searchAndAI?.searchPriorityWeight ?? tier?.tierLevel ?? 1} • {agency.coveredAgentsCount || 0}/{agency.agentSeatsLimit ?? 10} Seats
-                      </div>
-                    </div>
-                  </div>
-
-                  {tier?.conversionAndLeads?.whatapps_button && (
-                    <span title="WhatsApp Lead Routing Enabled" style={{ color: '#25D366' }}>
-                      <MessageCircle size={16} />
-                    </span>
                   )}
-                </div>
 
-                {/* Website Link */}
-                {agency.website && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '1.25rem', fontSize: '0.78rem' }}>
-                    <Globe size={13} style={{ color: 'var(--text-muted)' }} />
-                    <a
-                      href={agency.website.startsWith('http') ? agency.website : `https://${agency.website}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={(e) => e.stopPropagation()}
-                      style={{
-                        color: 'var(--primary)',
-                        textDecoration: 'none',
-                        fontWeight: 600,
+                  {/* Top Card: Logo + Name + Verification */}
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.85rem', marginBottom: '1rem', paddingRight: isSponsor ? '100px' : '0' }}>
+                    <AgencyLogo
+                      src={agency.logo}
+                      name={agency.name}
+                      size={52}
+                    />
+
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <h3 style={{
+                        fontSize: '1.05rem',
+                        fontWeight: 700,
+                        color: 'var(--text-primary)',
+                        margin: 0,
+                        lineHeight: '1.3',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.25rem'
-                      }}
-                    >
-                      {agency.website.replace(/^https?:\/\//, '')}
-                      <ExternalLink size={10} />
-                    </a>
-                  </div>
-                )}
-
-                {/* Card Action Footer */}
-                <div style={{
-                  marginTop: 'auto',
-                  borderTop: '1px solid var(--border-color)',
-                  paddingTop: '0.85rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '0.5rem'
-                }}>
-                  {/* Status Toggle Switch */}
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}
-                  >
-                    <label
-                      style={{
-                        position: 'relative',
-                        display: 'inline-block',
-                        width: '36px',
-                        height: '20px',
-                        cursor: isOperating ? 'not-allowed' : 'pointer'
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={isActive}
-                        disabled={isOperating}
-                        onChange={(e) => handleToggleStatus(agency, e)}
-                        style={{ opacity: 0, width: 0, height: 0 }}
-                      />
-                      <span style={{
-                        position: 'absolute',
-                        cursor: 'pointer',
-                        top: 0, left: 0, right: 0, bottom: 0,
-                        backgroundColor: isActive ? 'var(--success)' : 'rgba(0,0,0,0.2)',
-                        transition: '0.3s',
-                        borderRadius: '20px'
+                        whiteSpace: 'nowrap'
                       }}>
+                        {agency.name || 'Untitled Agency'}
+                      </h3>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.35rem', flexWrap: 'wrap' }}>
+                        {isVerified ? (
+                          <span className="badge badge-success" style={{ fontSize: '0.68rem', padding: '0.15rem 0.5rem' }}>
+                            <CheckCircle2 size={11} /> Verified Agency
+                          </span>
+                        ) : (
+                          <span className="badge" style={{
+                            fontSize: '0.68rem',
+                            padding: '0.15rem 0.5rem',
+                            background: 'rgba(0, 0, 0, 0.05)',
+                            color: 'var(--text-muted)'
+                          }}>
+                            Unverified
+                          </span>
+                        )}
+
+                        <span className={`badge ${isActive ? 'badge-primary' : 'badge-danger'}`} style={{ fontSize: '0.68rem', padding: '0.15rem 0.5rem' }}>
+                          {isActive ? 'Active' : 'Disabled'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Description Snippet */}
+                  <p style={{
+                    fontSize: '0.8125rem',
+                    color: 'var(--text-secondary)',
+                    margin: '0 0 1rem 0',
+                    lineHeight: '1.45',
+                    height: '2.9em',
+                    overflow: 'hidden',
+                    display: '-webkit-box',
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: 'vertical',
+                    textOverflow: 'ellipsis'
+                  }}>
+                    {agency.description || 'No description provided for this real estate agency.'}
+                  </p>
+
+                  {/* Tier & Privileges Cardlet */}
+                  <div style={{
+                    background: 'rgba(10, 31, 57, 0.03)',
+                    border: '1px solid rgba(10, 31, 57, 0.06)',
+                    borderRadius: '10px',
+                    padding: '0.75rem 0.85rem',
+                    marginBottom: '1rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between'
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <div style={{
+                        width: '28px',
+                        height: '28px',
+                        borderRadius: '6px',
+                        background: 'rgba(250, 179, 25, 0.15)',
+                        color: '#b47404',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}>
+                        <Layers size={15} />
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                          {tier?.name || 'Tier 1 — Basic'}
+                        </div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                          Priority: Level {tier?.searchAndAI?.searchPriorityWeight ?? tier?.tierLevel ?? 1} • {agency.coveredAgentsCount || 0}/{agency.agentSeatsLimit ?? 10} Seats
+                        </div>
+                      </div>
+                    </div>
+
+                    {tier?.conversionAndLeads?.whatapps_button && (
+                      <span title="WhatsApp Lead Routing Enabled" style={{ color: '#25D366' }}>
+                        <MessageCircle size={16} />
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Website Link */}
+                  {agency.website && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '1.25rem', fontSize: '0.78rem' }}>
+                      <Globe size={13} style={{ color: 'var(--text-muted)' }} />
+                      <a
+                        href={agency.website.startsWith('http') ? agency.website : `https://${agency.website}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                          color: 'var(--primary)',
+                          textDecoration: 'none',
+                          fontWeight: 600,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.25rem'
+                        }}
+                      >
+                        {agency.website.replace(/^https?:\/\//, '')}
+                        <ExternalLink size={10} />
+                      </a>
+                    </div>
+                  )}
+
+                  {/* Card Action Footer */}
+                  <div style={{
+                    marginTop: 'auto',
+                    borderTop: '1px solid var(--border-color)',
+                    paddingTop: '0.85rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem'
+                  }}>
+                    {/* Status Toggle Switch */}
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}
+                    >
+                      <label
+                        style={{
+                          position: 'relative',
+                          display: 'inline-block',
+                          width: '36px',
+                          height: '20px',
+                          cursor: isOperating ? 'not-allowed' : 'pointer'
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isActive}
+                          disabled={isOperating}
+                          onChange={(e) => handleToggleStatus(agency, e)}
+                          style={{ opacity: 0, width: 0, height: 0 }}
+                        />
                         <span style={{
                           position: 'absolute',
-                          content: '""',
-                          height: '14px',
-                          width: '14px',
-                          left: isActive ? '18px' : '3px',
-                          bottom: '3px',
-                          backgroundColor: 'white',
+                          cursor: 'pointer',
+                          top: 0, left: 0, right: 0, bottom: 0,
+                          backgroundColor: isActive ? 'var(--success)' : 'rgba(0,0,0,0.2)',
                           transition: '0.3s',
-                          borderRadius: '50%'
-                        }} />
+                          borderRadius: '20px'
+                        }}>
+                          <span style={{
+                            position: 'absolute',
+                            content: '""',
+                            height: '14px',
+                            width: '14px',
+                            left: isActive ? '18px' : '3px',
+                            bottom: '3px',
+                            backgroundColor: 'white',
+                            transition: '0.3s',
+                            borderRadius: '50%'
+                          }} />
+                        </span>
+                      </label>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                        {isActive ? 'Active' : 'Paused'}
                       </span>
-                    </label>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-muted)' }}>
-                      {isActive ? 'Active' : 'Paused'}
-                    </span>
-                  </div>
+                    </div>
 
-                  {/* Buttons */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                    <button
-                      className="btn btn-secondary btn-sm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleInspectAgency(agency);
-                      }}
-                      style={{ padding: '0.35rem 0.65rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
-                      title="View agency details"
-                    >
-                      <Eye size={13} />
-                      <span>View</span>
-                    </button>
-
-                    <button
-                      className="btn btn-secondary btn-sm"
-                      onClick={(e) => handleOpenEdit(agency, e)}
-                      style={{ padding: '0.35rem 0.65rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
-                      title="Edit agency details"
-                    >
-                      <Edit2 size={13} />
-                      <span>Edit</span>
-                    </button>
-
-                    {agency.xmlFeedUrl && (
-                      <button
-                        className="btn btn-secondary btn-sm"
-                        onClick={(e) => handleSyncSingleFeed(agencyId, agency.name, e)}
-                        disabled={syncingAgencyId === agencyId}
-                        style={{ padding: '0.35rem 0.55rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}
-                        title="Sync XML Feed properties now"
-                      >
-                        <RefreshCw size={12} className={syncingAgencyId === agencyId ? 'animate-spin' : ''} style={{ color: 'var(--primary)' }} />
-                        <span>Sync</span>
-                      </button>
-                    )}
-
-                    {agency.isDeleted ? (
+                    {/* Buttons */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                       <button
                         className="btn btn-secondary btn-sm"
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleRestoreAgency(agency);
+                          handleInspectAgency(agency);
                         }}
-                        disabled={actionLoading === agencyId}
-                        style={{ padding: '0.35rem 0.65rem', display: 'flex', alignItems: 'center', gap: '0.3rem', color: 'var(--success)' }}
-                        title="Restore soft-deleted agency"
+                        style={{ padding: '0.35rem 0.65rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
+                        title="View agency details"
                       >
-                        <RotateCcw size={13} />
-                        <span>Restore</span>
+                        <Eye size={13} />
+                        <span>View</span>
                       </button>
-                    ) : (
+
                       <button
-                        className="btn btn-ghost btn-sm btn-icon"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setAgencyToDelete(agency);
-                        }}
-                        style={{ color: 'var(--danger)', padding: '0.4rem' }}
-                        title="Soft delete agency"
+                        className="btn btn-secondary btn-sm"
+                        onClick={(e) => handleOpenEdit(agency, e)}
+                        style={{ padding: '0.35rem 0.65rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
+                        title="Edit agency details"
                       >
-                        <Trash2 size={14} />
+                        <Edit2 size={13} />
+                        <span>Edit</span>
                       </button>
-                    )}
+
+                      {agency.xmlFeedUrl && (
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={(e) => handleSyncSingleFeed(agencyId, agency.name, e)}
+                          disabled={syncingAgencyId === agencyId}
+                          style={{ padding: '0.35rem 0.55rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}
+                          title="Sync XML Feed properties now"
+                        >
+                          <RefreshCw size={12} className={syncingAgencyId === agencyId ? 'animate-spin' : ''} style={{ color: 'var(--primary)' }} />
+                          <span>Sync</span>
+                        </button>
+                      )}
+
+                      {agency.isDeleted ? (
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRestoreAgency(agency);
+                          }}
+                          disabled={actionLoading === agencyId}
+                          style={{ padding: '0.35rem 0.65rem', display: 'flex', alignItems: 'center', gap: '0.3rem', color: 'var(--success)' }}
+                          title="Restore soft-deleted agency"
+                        >
+                          <RotateCcw size={13} />
+                          <span>Restore</span>
+                        </button>
+                      ) : (
+                        <button
+                          className="btn btn-ghost btn-sm btn-icon"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setAgencyToDelete(agency);
+                          }}
+                          style={{ color: 'var(--danger)', padding: '0.4rem' }}
+                          title="Soft delete agency"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
           </div>
           <div className="glass-panel" style={{
             borderRadius: 'var(--radius-md)',
@@ -2725,8 +2755,8 @@ export default function AgencyManagement() {
                   )}
 
                   <AgencyLogo
-                    src={activeAgency.logo}
-                    name={activeAgency.name}
+                    src={activeAgency.logo || selectedAgency?.logo}
+                    name={activeAgency.name || selectedAgency?.name}
                     size={76}
                     style={{ margin: '0 auto 1rem auto' }}
                   />
@@ -2755,7 +2785,6 @@ export default function AgencyManagement() {
                         Unverified
                       </span>
                     )}
-
                     <span className={`badge ${activeAgency.isActive ? 'badge-primary' : 'badge-danger'}`}>
                       {activeAgency.isActive ? 'Active Operations' : 'Suspended / Inactive'}
                     </span>
@@ -3075,12 +3104,7 @@ export default function AgencyManagement() {
                     padding: '1rem'
                   }}>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.65rem', marginBottom: '0.85rem' }}>
-                      <div>
-                        <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 600 }}>Sync Schedule:</span>
-                        <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                          {activeAgency.syncSchedule ? String(activeAgency.syncSchedule).replace(/_/g, ' ') : 'Manual Sync Only'}
-                        </div>
-                      </div>
+
 
                       <div>
                         <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 600 }}>Auto-Sync Status:</span>
@@ -3506,91 +3530,313 @@ export default function AgencyManagement() {
             </div>
 
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', overflowY: 'auto', padding: '1.5rem' }}>
-              
-              {/* Section 1: Logo & Commercial Identity */}
+
+              {/* ========================================================= */}
+              {/* 1. REQUIRED FIELDS (ON TOP) */}
+              {/* ========================================================= */}
+              <div style={{
+                background: 'linear-gradient(135deg, rgba(250, 179, 25, 0.08) 0%, rgba(255, 255, 255, 0.95) 100%)',
+                border: '1.5px solid rgba(250, 179, 25, 0.4)',
+                borderRadius: 'var(--radius-md)',
+                padding: '1.25rem',
+                boxShadow: '0 2px 10px rgba(250, 179, 25, 0.08)'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <Sparkles size={16} style={{ color: 'var(--primary)' }} />
+                    <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text-primary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                      Required Agency Information (Mandatory)
+                    </span>
+                  </div>
+                  <span className="badge badge-warning" style={{ fontSize: '0.7rem', padding: '0.2rem 0.6rem' }}>
+                    * Required Fields
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
+                  {/* 1. name * */}
+                  <div className="form-group">
+                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
+                      name <span style={{ color: 'var(--danger)' }}>*</span>
+                    </label>
+                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                      <Building2 size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--primary)', pointerEvents: 'none' }} />
+                      <input
+                        type="text"
+                        className="form-control"
+                        style={{ paddingLeft: '2.4rem' }}
+                        placeholder="Agency commercial name (Required)"
+                        value={formName}
+                        onChange={(e) => setFormName(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'block' }}>
+                      Agency commercial name (Required)
+                    </span>
+                  </div>
+
+                  {/* 2. administratorName * */}
+                  <div className="form-group">
+                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
+                      administratorName <span style={{ color: 'var(--danger)' }}>*</span>
+                    </label>
+                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                      <UserCheck size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--primary)', pointerEvents: 'none' }} />
+                      <input
+                        type="text"
+                        className="form-control"
+                        style={{ paddingLeft: '2.4rem' }}
+                        placeholder="Full name of Agency Administrator / Representative (Required)"
+                        value={formAdministratorName}
+                        onChange={(e) => setFormAdministratorName(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'block' }}>
+                      Full name of Agency Administrator / Representative (Required)
+                    </span>
+                  </div>
+
+                  {/* 3. administratorPhone * */}
+                  <div className="form-group">
+                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
+                      administratorPhone <span style={{ color: 'var(--danger)' }}>*</span>
+                    </label>
+                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                      <Phone size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--primary)', pointerEvents: 'none' }} />
+                      <input
+                        type="tel"
+                        className="form-control"
+                        style={{ paddingLeft: '2.4rem' }}
+                        placeholder="Verified phone of Agency Administrator (Required)"
+                        value={formAdministratorPhone}
+                        onChange={(e) => setFormAdministratorPhone(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'block' }}>
+                      Verified phone of Agency Administrator for matching or auto-provisioning (Required)
+                    </span>
+                  </div>
+
+                  {/* 4. xmlFeedUrl * */}
+                  <div className="form-group">
+                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
+                      xmlFeedUrl <span style={{ color: 'var(--danger)' }}>*</span>
+                    </label>
+                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                      <Rss size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--primary)', pointerEvents: 'none' }} />
+                      <input
+                        type="url"
+                        className="form-control"
+                        style={{ paddingLeft: '2.4rem' }}
+                        placeholder="https://multiinmueblespc.com/feed.xml"
+                        value={formXmlFeedUrl}
+                        onChange={(e) => setFormXmlFeedUrl(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'block' }}>
+                      Agency external XML Feed URL (Required)
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* ========================================================= */}
+              {/* 2. OTHER FIELDS (IN GIVEN SEQUENCE) */}
+              {/* ========================================================= */}
               <div style={{
                 background: '#faf8f5',
                 border: '1px solid var(--border-color)',
                 borderRadius: 'var(--radius-md)',
                 padding: '1.25rem'
               }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: '0.85rem' }}>
-                  1. Commercial Identity & Logo
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: '1rem' }}>
+                  Additional Agency Fields & Configuration
                 </span>
 
-                <div style={{ display: 'flex', gap: '1.25rem', alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: '1rem' }}>
-                  {/* Logo Preview */}
-                  <div style={{
-                    width: '80px',
-                    height: '80px',
-                    borderRadius: '12px',
-                    background: '#ffffff',
-                    border: '1px dashed var(--border-color)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    overflow: 'hidden',
-                    flexShrink: 0,
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.05)'
-                  }}>
-                    <AgencyLogo
-                      src={formLogoPreview || formLogoUrl}
-                      name={formName}
-                      size={64}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+
+                  {/* 5. administratorEmail */}
+                  <div className="form-group">
+                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
+                      administratorEmail <span style={{ color: 'var(--danger)' }}>*</span>
+                    </label>
+                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                      <Mail size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--primary)', pointerEvents: 'none' }} />
+                      <input
+                        type="email"
+                        className="form-control"
+                        style={{ paddingLeft: '2.4rem' }}
+                        placeholder="Email of Agency Administrator (Required)"
+                        value={formAdministratorEmail}
+                        onChange={(e) => setFormAdministratorEmail(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'block' }}>
+                      Email of Agency Administrator (Required)
+                    </span>
+                  </div>
+
+                  {/* 6. description */}
+                  <div className="form-group">
+                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
+                      description <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>(Optional)</span>
+                    </label>
+                    <textarea
+                      className="form-control"
+                      rows={2}
+                      placeholder="Agency description..."
+                      value={formDescription}
+                      onChange={(e) => setFormDescription(e.target.value)}
                     />
                   </div>
 
-                  <div style={{ flex: '1 1 240px' }}>
+                  {/* 7. logo */}
+                  <div className="form-group">
                     <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Agency Logo <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>(PNG, JPG, WEBP, SVG)</span>
+                      logo <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>(Optional PNG/JPG/WEBP)</span>
                     </label>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                      <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer', margin: 0 }}>
-                        <Upload size={13} />
-                        Choose New Logo File
-                        <input
-                          type="file"
-                          accept="image/*,.svg"
-                          style={{ display: 'none' }}
-                          onChange={handleLogoFileChange}
+                    <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <div style={{
+                        width: '60px',
+                        height: '60px',
+                        borderRadius: '10px',
+                        background: '#ffffff',
+                        border: '1px dashed var(--border-color)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        overflow: 'hidden',
+                        flexShrink: 0
+                      }}>
+                        <AgencyLogo
+                          src={formLogoPreview || formLogoUrl}
+                          name={formName}
+                          size={56}
                         />
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer', margin: 0 }}>
+                          <Upload size={13} />
+                          Choose File
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg"
+                            style={{ display: 'none' }}
+                            onChange={handleLogoFileChange}
+                          />
+                        </label>
+                        {(formLogoPreview || formLogoUrl) && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={handleRemoveLogo}
+                            style={{ color: 'var(--danger)', fontSize: '0.75rem' }}
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'block' }}>
+                      Optional agency logo image file (PNG/JPG/WEBP)
+                    </span>
+                  </div>
+
+                  {/* 8. website & 9. corporateWhatsapp */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
+                    {/* 8. website */}
+                    <div className="form-group">
+                      <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
+                        website
                       </label>
-                      {(formLogoPreview || formLogoUrl) && (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={handleRemoveLogo}
-                          style={{ color: 'var(--danger)', fontSize: '0.75rem' }}
-                        >
-                          Remove Logo
-                        </button>
-                      )}
+                      <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                        <Globe size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--text-muted)', pointerEvents: 'none' }} />
+                        <input
+                          type="text"
+                          className="form-control"
+                          style={{ paddingLeft: '2.4rem' }}
+                          placeholder="https://www.multiinmueblespc.com"
+                          value={formWebsite}
+                          onChange={(e) => setFormWebsite(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    {/* 9. corporateWhatsapp */}
+                    <div className="form-group">
+                      <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
+                        corporateWhatsapp
+                      </label>
+                      <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                        <MessageCircle size={15} style={{ position: 'absolute', left: '0.85rem', color: '#25D366', pointerEvents: 'none' }} />
+                        <input
+                          type="text"
+                          className="form-control"
+                          style={{ paddingLeft: '2.4rem' }}
+                          placeholder="+18095451798"
+                          value={formCorporateWhatsapp}
+                          onChange={(e) => setFormCorporateWhatsapp(e.target.value)}
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
-                  {/* Agency Name */}
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Agency Commercial Name <span style={{ color: 'var(--danger)' }}>*</span>
-                    </label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      placeholder="e.g. Multiinmuebles Punta Cana"
-                      value={formName}
-                      onChange={(e) => setFormName(e.target.value)}
-                      required
-                    />
+                  {/* 10. country, 11. region, 12. town */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.85rem' }}>
+                    {/* 10. country */}
+                    <div className="form-group">
+                      <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
+                        country
+                      </label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        placeholder="DO"
+                        value={formCountry}
+                        onChange={(e) => setFormCountry(e.target.value)}
+                      />
+                    </div>
+
+                    {/* 11. region */}
+                    <div className="form-group">
+                      <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
+                        region
+                      </label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        placeholder="e.g. La Altagracia"
+                        value={formRegion}
+                        onChange={(e) => setFormRegion(e.target.value)}
+                      />
+                    </div>
+
+                    {/* 12. town */}
+                    <div className="form-group">
+                      <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
+                        town
+                      </label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        placeholder="e.g. Punta Cana"
+                        value={formTown}
+                        onChange={(e) => setFormTown(e.target.value)}
+                      />
+                    </div>
                   </div>
 
-                  {/* Brand Color Hex */}
+                  {/* 13. brandColorHex */}
                   <div className="form-group">
                     <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Brand Color Hex
+                      brandColorHex
                     </label>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', maxWidth: '300px' }}>
                       <input
                         type="color"
                         value={formBrandColorHex || '#002B49'}
@@ -3615,407 +3861,50 @@ export default function AgencyManagement() {
                       />
                     </div>
                   </div>
-                </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', marginTop: '0.85rem' }}>
-                  {/* Administrator Name */}
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Administrator Name
-                    </label>
-                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      <UserCheck size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--primary)', pointerEvents: 'none' }} />
-                      <input
-                        type="text"
+                  {/* 14. tier & 15. agentSeatsLimit */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+                    {/* 14. tier */}
+                    <div className="form-group">
+                      <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
+                        Subscription Tier
+                      </label>
+                      <select
                         className="form-control"
-                        style={{ paddingLeft: '2.4rem' }}
-                        placeholder="Administrator / Representative name"
-                        value={formAdministratorName}
-                        onChange={(e) => setFormAdministratorName(e.target.value)}
-                      />
+                        value={formTierId}
+                        onChange={(e) => setFormTierId(e.target.value)}
+                        style={{ cursor: 'pointer', background: '#ffffff' }}
+                      >
+                        <option value="">Select a subscription tier...</option>
+                        {tiersList.map(tier => (
+                          <option key={tier._id} value={tier._id}>
+                            {tier.name || `Tier ${tier.tierLevel || 1}`}
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                  </div>
 
-                  {/* Administrator Phone */}
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Administrator Phone
-                    </label>
-                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      <Phone size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--primary)', pointerEvents: 'none' }} />
-                      <input
-                        type="tel"
-                        className="form-control"
-                        style={{ paddingLeft: '2.4rem' }}
-                        placeholder="+18095551234"
-                        value={formAdministratorPhone}
-                        onChange={(e) => setFormAdministratorPhone(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Administrator Email */}
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Administrator Email
-                    </label>
-                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      <Mail size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--text-muted)', pointerEvents: 'none' }} />
-                      <input
-                        type="email"
-                        className="form-control"
-                        style={{ paddingLeft: '2.4rem' }}
-                        placeholder="admin@agency.com"
-                        value={formAdministratorEmail}
-                        onChange={(e) => setFormAdministratorEmail(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Description */}
-                <div className="form-group" style={{ marginTop: '0.85rem' }}>
-                  <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                    Agency Description
-                  </label>
-                  <textarea
-                    className="form-control"
-                    rows={2}
-                    placeholder="Leading real estate agency in Punta Cana, Bávaro, and Cap Cana..."
-                    value={formDescription}
-                    onChange={(e) => setFormDescription(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              {/* Section 2: Corporate Communication Channels */}
-              <div style={{
-                background: '#faf8f5',
-                border: '1px solid var(--border-color)',
-                borderRadius: 'var(--radius-md)',
-                padding: '1.25rem'
-              }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: '0.85rem' }}>
-                  2. Corporate Communication Channels
-                </span>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Corporate Email
-                    </label>
-                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      <Mail size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--text-muted)', pointerEvents: 'none' }} />
-                      <input
-                        type="email"
-                        className="form-control"
-                        style={{ paddingLeft: '2.4rem' }}
-                        placeholder="contacto@multiinmueblespc.com"
-                        value={formCorporateEmail}
-                        onChange={(e) => setFormCorporateEmail(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Call Center Phone
-                    </label>
-                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      <Phone size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--text-muted)', pointerEvents: 'none' }} />
-                      <input
-                        type="text"
-                        className="form-control"
-                        style={{ paddingLeft: '2.4rem' }}
-                        placeholder="+18095451798"
-                        value={formCorporateCallCenterPhone}
-                        onChange={(e) => setFormCorporateCallCenterPhone(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Corporate WhatsApp
-                    </label>
-                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      <MessageCircle size={15} style={{ position: 'absolute', left: '0.85rem', color: '#25D366', pointerEvents: 'none' }} />
-                      <input
-                        type="text"
-                        className="form-control"
-                        style={{ paddingLeft: '2.4rem' }}
-                        placeholder="+18095451798"
-                        value={formCorporateWhatsapp}
-                        onChange={(e) => setFormCorporateWhatsapp(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Official Website URL
-                    </label>
-                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      <Globe size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--text-muted)', pointerEvents: 'none' }} />
-                      <input
-                        type="url"
-                        className="form-control"
-                        style={{ paddingLeft: '2.4rem' }}
-                        placeholder="https://www.multiinmueblespc.com"
-                        value={formWebsite}
-                        onChange={(e) => setFormWebsite(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 3: Geographic Location */}
-              <div style={{
-                background: '#faf8f5',
-                border: '1px solid var(--border-color)',
-                borderRadius: 'var(--radius-md)',
-                padding: '1.25rem'
-              }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: '0.85rem' }}>
-                  3. Geographic Location
-                </span>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.85rem' }}>
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Country Code
-                    </label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      placeholder="DO"
-                      value={formCountry}
-                      onChange={(e) => setFormCountry(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Region / Province
-                    </label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      placeholder="e.g. La Altagracia"
-                      value={formRegion}
-                      onChange={(e) => setFormRegion(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Town / City
-                    </label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      placeholder="e.g. Punta Cana"
-                      value={formTown}
-                      onChange={(e) => setFormTown(e.target.value)}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 4: Subscription Tier & Seats */}
-              <div style={{
-                background: '#faf8f5',
-                border: '1px solid var(--border-color)',
-                borderRadius: 'var(--radius-md)',
-                padding: '1.25rem'
-              }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: '0.85rem' }}>
-                  4. Subscription Tier & Seat Allocation
-                </span>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem', marginBottom: '0.85rem' }}>
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Subscription Tier ({tiersList.length} Available)
-                    </label>
-                    <select
-                      className="form-control"
-                      value={formTierId}
-                      onChange={(e) => setFormTierId(e.target.value)}
-                      style={{ cursor: 'pointer', background: '#ffffff' }}
-                    >
-                      <option value="">Select a subscription tier...</option>
-                      {tiersList.map(tier => (
-                        <option key={tier._id} value={tier._id}>
-                          {tier.name || `Tier ${tier.tierLevel || 1}`} — Level {tier.tierLevel || 1} (${tier.finalPrice ?? tier.price ?? 0} {tier.currency || 'USD'}/mo)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Covered Agent Seats Limit
-                    </label>
-                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      <Users size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--text-muted)', pointerEvents: 'none' }} />
-                      <input
-                        type="number"
-                        min="1"
-                        max="5000"
-                        className="form-control"
-                        style={{ paddingLeft: '2.4rem' }}
-                        placeholder="10"
-                        value={formAgentSeatsLimit}
-                        onChange={(e) => setFormAgentSeatsLimit(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Founding Sponsor Checkbox */}
-                <div style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '0.75rem 1rem',
-                  borderRadius: 'var(--radius-sm)',
-                  background: formIsFoundingSponsor ? 'rgba(250, 179, 25, 0.12)' : 'rgba(0,0,0,0.02)',
-                  border: formIsFoundingSponsor ? '1px solid rgba(250, 179, 25, 0.4)' : '1px solid var(--border-color)'
-                }}>
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: '0.85rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                      <Sparkles size={15} style={{ color: '#b47404' }} /> Founding Sponsor Partner
-                    </div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                      Enables golden sponsor badge and priority search ranking across property queries.
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={formIsFoundingSponsor}
-                    onChange={(e) => setFormIsFoundingSponsor(e.target.checked)}
-                    style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: 'var(--primary)' }}
-                  />
-                </div>
-              </div>
-
-              {/* Section 5: XML Feed Engine & Status */}
-              <div style={{
-                background: '#faf8f5',
-                border: '1px solid var(--border-color)',
-                borderRadius: 'var(--radius-md)',
-                padding: '1.25rem'
-              }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'block', marginBottom: '0.85rem' }}>
-                  5. XML Feed Engine & Operational Status
-                </span>
-
-                <div className="form-group" style={{ marginBottom: '0.85rem' }}>
-                  <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                    XML Feed URL
-                  </label>
-                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                    <Rss size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--primary)', pointerEvents: 'none' }} />
-                    <input
-                      type="url"
-                      className="form-control"
-                      style={{ paddingLeft: '2.4rem' }}
-                      placeholder="https://www.multiinmueblespc.com/feed.xml"
-                      value={formXmlFeedUrl}
-                      onChange={(e) => setFormXmlFeedUrl(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Auto-Sync Engine Status
-                    </label>
-                    <select
-                      className="form-control"
-                      value={formAutoSyncEnabled ? 'true' : 'false'}
-                      onChange={(e) => setFormAutoSyncEnabled(e.target.value === 'true')}
-                      style={{ cursor: 'pointer', background: '#ffffff' }}
-                    >
-                      <option value="true">Enabled (Automatic Syncing)</option>
-                      <option value="false">Disabled (Manual Sync Only)</option>
-                    </select>
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      Sync Schedule Interval
-                    </label>
-                    <select
-                      className="form-control"
-                      value={formSyncSchedule}
-                      onChange={(e) => setFormSyncSchedule(e.target.value)}
-                      style={{ cursor: 'pointer', background: '#ffffff' }}
-                    >
-                      <option value="EVERY_6_HOURS">Every 6 Hours (Default)</option>
-                      <option value="EVERY_12_HOURS">Every 12 Hours</option>
-                      <option value="DAILY">Daily (Once per day)</option>
-                      <option value="HOURLY">Hourly</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Status Toggles: Active & Verified */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
-                  {/* Active Operations Toggle */}
-                  <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '0.75rem 1rem',
-                    borderRadius: 'var(--radius-sm)',
-                    background: formIsActive ? 'rgba(16, 185, 129, 0.08)' : 'rgba(0,0,0,0.02)',
-                    border: formIsActive ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid var(--border-color)'
-                  }}>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: '0.825rem', color: 'var(--text-primary)' }}>
-                        Active Operations
-                      </div>
-                      <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                        Publicly visible on directory
+                    {/* 15. agentSeatsLimit */}
+                    <div className="form-group">
+                      <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
+                        agentSeatsLimit
+                      </label>
+                      <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                        <Users size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--text-muted)', pointerEvents: 'none' }} />
+                        <input
+                          type="number"
+                          min="1"
+                          max="5000"
+                          className="form-control"
+                          style={{ paddingLeft: '2.4rem' }}
+                          placeholder="10"
+                          value={formAgentSeatsLimit}
+                          onChange={(e) => setFormAgentSeatsLimit(e.target.value)}
+                        />
                       </div>
                     </div>
-                    <input
-                      type="checkbox"
-                      checked={formIsActive}
-                      onChange={(e) => setFormIsActive(e.target.checked)}
-                      style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: 'var(--success)' }}
-                    />
                   </div>
 
-                  {/* Verified Brokerage Toggle */}
-                  <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '0.75rem 1rem',
-                    borderRadius: 'var(--radius-sm)',
-                    background: formIsVerified ? 'rgba(16, 185, 129, 0.08)' : 'rgba(0,0,0,0.02)',
-                    border: formIsVerified ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid var(--border-color)'
-                  }}>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: '0.825rem', color: 'var(--text-primary)' }}>
-                        Verified Brokerage Status
-                      </div>
-                      <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                        Displays trust verification badge
-                      </div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={formIsVerified}
-                      onChange={(e) => setFormIsVerified(e.target.checked)}
-                      style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: 'var(--success)' }}
-                    />
-                  </div>
                 </div>
               </div>
 
@@ -4074,7 +3963,7 @@ export default function AgencyManagement() {
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--danger)' }}>
                 <AlertTriangle size={20} />
                 <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800 }}>
-                  Confirm Agency Soft Delete
+                  Confirm Agency Delete
                 </h3>
               </div>
               <button
@@ -4099,7 +3988,7 @@ export default function AgencyManagement() {
               </h4>
 
               <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: '1.5' }}>
-                Are you sure you want to soft delete this agency? The agency will be marked as deleted (<code style={{ color: 'var(--danger)' }}>isDeleted = true</code>) via <code style={{ color: 'var(--danger)' }}>PUT /admin/agency/{agencyToDelete._id}/soft-delete</code> and hidden from active discovery.
+                Are you sure you want to delete this agency? The agency will be marked as deleted and hidden from active discovery. You can restore it later if needed.
               </p>
             </div>
 
@@ -4124,12 +4013,12 @@ export default function AgencyManagement() {
                 {deleteLoading ? (
                   <>
                     <Loader2 size={15} className="animate-spin" />
-                    <span>Soft Deleting...</span>
+                    <span>Deleting...</span>
                   </>
                 ) : (
                   <>
                     <Trash2 size={15} />
-                    <span>Yes, Soft Delete</span>
+                    <span>Yes, Delete it.</span>
                   </>
                 )}
               </button>
@@ -4186,7 +4075,7 @@ export default function AgencyManagement() {
 
             {/* Body */}
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', overflowY: 'auto', padding: '1.5rem' }}>
-              
+
               {/* ========================================================= */}
               {/* 1. REQUIRED FIELDS (ON TOP) */}
               {/* ========================================================= */}
@@ -4314,25 +4203,26 @@ export default function AgencyManagement() {
                 </span>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                  
+
                   {/* 5. administratorEmail */}
                   <div className="form-group">
                     <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                      administratorEmail <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>(Optional)</span>
+                      administratorEmail <span style={{ color: 'var(--danger)' }}>*</span>
                     </label>
                     <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      <Mail size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--text-muted)', pointerEvents: 'none' }} />
+                      <Mail size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--primary)', pointerEvents: 'none' }} />
                       <input
                         type="email"
                         className="form-control"
                         style={{ paddingLeft: '2.4rem' }}
-                        placeholder="Optional email of Agency Administrator"
+                        placeholder="Email of Agency Administrator (Required)"
                         value={addForm.administratorEmail}
                         onChange={(e) => setAddForm(prev => ({ ...prev, administratorEmail: e.target.value }))}
+                        required
                       />
                     </div>
                     <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'block' }}>
-                      Optional email of Agency Administrator
+                      Email of Agency Administrator (Required)
                     </span>
                   </div>
 
@@ -4412,7 +4302,7 @@ export default function AgencyManagement() {
                       <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                         <Globe size={15} style={{ position: 'absolute', left: '0.85rem', color: 'var(--text-muted)', pointerEvents: 'none' }} />
                         <input
-                          type="url"
+                          type="text"
                           className="form-control"
                           style={{ paddingLeft: '2.4rem' }}
                           placeholder="https://www.multiinmueblespc.com"
@@ -4522,7 +4412,7 @@ export default function AgencyManagement() {
                     {/* 14. tier */}
                     <div className="form-group">
                       <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                        tier <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>(MongoDB Tier ID)</span>
+                        Subscription Tier
                       </label>
                       <select
                         className="form-control"
@@ -4533,13 +4423,10 @@ export default function AgencyManagement() {
                         <option value="">Select a subscription tier...</option>
                         {tiersList.map(tier => (
                           <option key={tier._id} value={tier._id}>
-                            {tier.name || `Tier ${tier.tierLevel || 1}`} ({tier._id})
+                            {tier.name || `Tier ${tier.tierLevel || 1}`}
                           </option>
                         ))}
                       </select>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'block' }}>
-                        MongoDB Tier ID
-                      </span>
                     </div>
 
                     {/* 15. agentSeatsLimit */}
@@ -4563,22 +4450,7 @@ export default function AgencyManagement() {
                     </div>
 
                     {/* 16. syncSchedule */}
-                    <div className="form-group">
-                      <label className="form-label" style={{ fontWeight: 700, fontSize: '0.825rem', marginBottom: '0.35rem' }}>
-                        syncSchedule
-                      </label>
-                      <select
-                        className="form-control"
-                        value={addForm.syncSchedule}
-                        onChange={(e) => setAddForm(prev => ({ ...prev, syncSchedule: e.target.value }))}
-                        style={{ cursor: 'pointer', background: '#ffffff' }}
-                      >
-                        <option value="EVERY_6_HOURS">EVERY_6_HOURS</option>
-                        <option value="EVERY_12_HOURS">EVERY_12_HOURS</option>
-                        <option value="DAILY">DAILY</option>
-                        <option value="HOURLY">HOURLY</option>
-                      </select>
-                    </div>
+
                   </div>
 
                 </div>

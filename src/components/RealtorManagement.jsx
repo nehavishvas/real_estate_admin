@@ -44,7 +44,9 @@ import {
   RotateCw,
   Maximize2,
   ShieldCheck,
-  Globe
+  Globe,
+  Rss,
+  Copy
 } from 'lucide-react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
@@ -201,9 +203,9 @@ const getMediaUrlCandidates = (mediaPath, baseUrl = defaultApiBaseUrl, imageUrl 
     if (match) relPath = match[1];
   }
   relPath = relPath.replace(/^\/+/, '')
-                   .replace(/^(kleverProp\/)+/i, '')
-                   .replace(/^(api\/)+/i, '')
-                   .replace(/^public\//i, '');
+    .replace(/^(kleverProp\/)+/i, '')
+    .replace(/^(api\/)+/i, '')
+    .replace(/^public\//i, '');
 
   const uploadsPath = relPath.includes('uploads/')
     ? relPath.slice(relPath.indexOf('uploads/'))
@@ -924,6 +926,7 @@ export default function RealtorManagement() {
   // Filter States (status=pending, approved, rejected, suspended)
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All'); // 'All' | 'pending' | 'approved' | 'rejected' | 'suspended'
+  const [agencyTypeFilter, setAgencyTypeFilter] = useState('All'); // 'All' | 'dependent' | 'independent'
 
   // Modals State
   const [selectedAgent, setSelectedAgent] = useState(null); // Basic agent object from row
@@ -936,6 +939,9 @@ export default function RealtorManagement() {
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [editLoading, setEditLoading] = useState(false);
   const [fetchingEditDetails, setFetchingEditDetails] = useState(false);
+  const [syncingAgentId, setSyncingAgentId] = useState(null);
+  const [agentSyncStatus, setAgentSyncStatus] = useState(null);
+  const [syncStatusLoading, setSyncStatusLoading] = useState(false);
 
   // Status Change Modal State (Opened by clicking the status action button in the row)
   const [statusModalAgent, setStatusModalAgent] = useState(null);
@@ -947,19 +953,46 @@ export default function RealtorManagement() {
   const [rejectReason, setRejectReason] = useState('');
   const [showRejectForm, setShowRejectForm] = useState(false);
 
-  // Edit Form Fields (PUT /admin/agents/edit/:id or DELETE /admin/agents/edit/:id)
+  // Edit Form Fields (PUT /admin/agents/edit/:id or PUT /admin/agents/:id)
   const [agenciesList, setAgenciesList] = useState([]);
   const [agenciesLoading, setAgenciesLoading] = useState(false);
+  // Personal Info
   const [formName, setFormName] = useState('');
   const [formEmail, setFormEmail] = useState('');
   const [formPhone, setFormPhone] = useState('');
-  const [formAgencyName, setFormAgencyName] = useState('');
-  const [formLicenseNumber, setFormLicenseNumber] = useState('');
-  const [formStatus, setFormStatus] = useState('approved'); // 'pending' | 'approved' | 'rejected' | 'suspended'
   const [formProfileImageFile, setFormProfileImageFile] = useState(null);
+  const [formProfileImageUrl, setFormProfileImageUrl] = useState('');
   const [formProfileImagePreview, setFormProfileImagePreview] = useState('');
-  const [formDocumentFile, setFormDocumentFile] = useState(null);
-  const [formDocumentName, setFormDocumentName] = useState('');
+  // Account Status
+  const [formStatus, setFormStatus] = useState('approved'); // 'pending' | 'approved' | 'rejected' | 'suspended'
+  const [formIsActive, setFormIsActive] = useState(true);
+  const [formStatusReason, setFormStatusReason] = useState('');
+  // Agency Assign / Remove
+  const [formAgencyId, setFormAgencyId] = useState('');
+  const [formAgencyName, setFormAgencyName] = useState('');
+  // Independent Agent Tier & Billing Cycle
+  const [tiersList, setTiersList] = useState([]);
+  const [tiersLoading, setTiersLoading] = useState(false);
+  const [formTierId, setFormTierId] = useState('');
+  const [formTierName, setFormTierName] = useState('');
+  const [formBillingCycle, setFormBillingCycle] = useState(''); // '' | 'monthly' | 'yearly'
+  // KYC Details
+  const [formIdType, setFormIdType] = useState('National ID');
+  const [formIdNumber, setFormIdNumber] = useState('');
+  const [formAeiNumber, setFormAeiNumber] = useState('');
+  const [formEmployeeId, setFormEmployeeId] = useState('');
+  const [formIdDocumentFrontFile, setFormIdDocumentFrontFile] = useState(null);
+  const [formIdDocumentFrontName, setFormIdDocumentFrontName] = useState('');
+  const [formIdDocumentBackFile, setFormIdDocumentBackFile] = useState(null);
+  const [formIdDocumentBackName, setFormIdDocumentBackName] = useState('');
+  const [formAeiCardFile, setFormAeiCardFile] = useState(null);
+  const [formAeiCardName, setFormAeiCardName] = useState('');
+  const [formAccreditationLetterFile, setFormAccreditationLetterFile] = useState(null);
+  const [formAccreditationLetterName, setFormAccreditationLetterName] = useState('');
+  // Independent Agent Feed Settings
+  const [formFeedUrl, setFormFeedUrl] = useState('');
+  const [formFeedFormat, setFormFeedFormat] = useState('XML');
+  const [formAutoSyncEnabled, setFormAutoSyncEnabled] = useState(false);
 
   // Search debounce ref
   const searchTimeoutRef = useRef(null);
@@ -1108,6 +1141,9 @@ export default function RealtorManagement() {
     if (s === 'rejected') {
       return <span className="badge badge-danger" style={{ fontSize: '0.72rem', textTransform: 'capitalize' }}>Rejected</span>;
     }
+    if (s === 'closed') {
+      return <span className="badge" style={{ fontSize: '0.72rem', textTransform: 'capitalize', background: '#64748b', color: '#ffffff' }}>Closed</span>;
+    }
     if (s === 'contacted') {
       return <span className="badge badge-info" style={{ fontSize: '0.72rem', textTransform: 'capitalize' }}>Contacted</span>;
     }
@@ -1200,19 +1236,21 @@ export default function RealtorManagement() {
     );
   };
 
-  // 1. GET ALL AGENTS WITH PAGINATION & STATUS FILTER: /admin/agents?status=pending,approved,rejected,suspended
+  // 1. GET ALL AGENTS WITH PAGINATION & STATUS/AGENCY TYPE FILTER: /admin/agents?status=pending,approved,rejected,suspended
   const fetchAgents = useCallback(async (
     targetPage = currentPage,
     targetLimit = limit,
     targetStatus = statusFilter,
-    search = searchTerm
+    search = searchTerm,
+    targetAgencyType = agencyTypeFilter
   ) => {
     if (!adminUser?.token) return;
     try {
       setLoading(true);
+      const isFilteringByAgencyType = targetAgencyType && targetAgencyType !== 'All';
       const params = {
-        page: targetPage,
-        limit: targetLimit
+        page: isFilteringByAgencyType ? 1 : targetPage,
+        limit: isFilteringByAgencyType ? 1000 : targetLimit
       };
 
       if (targetStatus && targetStatus !== 'All') {
@@ -1244,6 +1282,10 @@ export default function RealtorManagement() {
         const nameVal = safeRenderText(a.name, '—');
         const emailVal = safeRenderText(a.email, '—');
         const phoneVal = safeRenderText(a.phone, '');
+        const agencyIdVal = (a.agency && typeof a.agency === 'object')
+          ? (a.agency._id || a.agency.id || '')
+          : (typeof a.agency === 'string' && /^[a-f\d]{24}$/i.test(a.agency) ? a.agency : (a.agencyId || ''));
+        const isDependent = Boolean(agencyIdVal);
         const agencyVal = safeRenderText(a.agencyName || a.agency?.name || a.agency, '—');
         const extractedLic = extractLicenseNumber(a);
         const licenseVal = safeRenderText(extractedLic, '—');
@@ -1258,6 +1300,8 @@ export default function RealtorManagement() {
           name: nameVal,
           email: emailVal,
           phone: phoneVal,
+          agencyId: agencyIdVal,
+          isDependent,
           agency: agencyVal,
           agencyName: agencyVal,
           license: cleanLicense,
@@ -1281,9 +1325,28 @@ export default function RealtorManagement() {
         };
       });
 
-      setAgentsList(mapped);
-      setPagination(paginationData);
-      setCurrentPage(paginationData.page || targetPage);
+      if (isFilteringByAgencyType) {
+        const filteredByType = mapped.filter(agent =>
+          targetAgencyType === 'dependent' ? agent.isDependent : !agent.isDependent
+        );
+        const totalFiltered = filteredByType.length;
+        const totalPagesFiltered = Math.max(1, Math.ceil(totalFiltered / targetLimit));
+        const safePage = Math.min(targetPage, totalPagesFiltered);
+        const startIdx = (safePage - 1) * targetLimit;
+
+        setAgentsList(filteredByType.slice(startIdx, startIdx + targetLimit));
+        setPagination({
+          total: totalFiltered,
+          page: safePage,
+          limit: targetLimit,
+          pages: totalPagesFiltered
+        });
+        setCurrentPage(safePage);
+      } else {
+        setAgentsList(mapped);
+        setPagination(paginationData);
+        setCurrentPage(paginationData.page || targetPage);
+      }
     } catch (err) {
       console.error('Failed to fetch agents:', err);
       toast.error(err.response?.data?.message || 'Failed to fetch realtors from server');
@@ -1292,7 +1355,7 @@ export default function RealtorManagement() {
     } finally {
       setLoading(false);
     }
-  }, [adminUser?.token, baseUrl, currentPage, limit, statusFilter, searchTerm]);
+  }, [adminUser?.token, baseUrl, currentPage, limit, statusFilter, searchTerm, agencyTypeFilter]);
 
   // Fetch Agencies list from API for dropdown selection
   const fetchAgencies = useCallback(async () => {
@@ -1331,11 +1394,47 @@ export default function RealtorManagement() {
     }
   }, [adminUser?.token, baseUrl]);
 
+  // Fetch Tiers list from API for independent agent tier selection
+  const fetchTiers = useCallback(async () => {
+    if (!adminUser?.token) return;
+    try {
+      setTiersLoading(true);
+      const headers = { Authorization: `Bearer ${adminUser.token}` };
+      const candidateEndpoints = [
+        `${baseUrl}/admin/tiers/get-all`,
+        `${baseUrl}/admin/tiers`
+      ];
+
+      let rawTiers = null;
+      for (const endpoint of candidateEndpoints) {
+        try {
+          const response = await axios.get(endpoint, { headers });
+          const candidateData = response.data?.data?.tiers || response.data?.tiers || response.data?.data || response.data;
+          if (Array.isArray(candidateData)) {
+            rawTiers = candidateData;
+            break;
+          }
+        } catch {
+          // continue fallback
+        }
+      }
+
+      if (Array.isArray(rawTiers)) {
+        setTiersList(rawTiers);
+      }
+    } catch (err) {
+      console.error('Failed to fetch tiers for dropdown:', err);
+    } finally {
+      setTiersLoading(false);
+    }
+  }, [adminUser?.token, baseUrl]);
+
   // Initial Fetch & Dependency Triggers
   useEffect(() => {
-    fetchAgents(currentPage, limit, statusFilter, searchTerm);
+    fetchAgents(currentPage, limit, statusFilter, searchTerm, agencyTypeFilter);
     fetchAgencies();
-  }, [adminUser?.token, currentPage, limit, statusFilter, fetchAgencies]);
+    fetchTiers();
+  }, [adminUser?.token, currentPage, limit, statusFilter, agencyTypeFilter, fetchAgencies, fetchTiers]);
 
   // Search input change with debouncing
   const handleSearchChange = (e) => {
@@ -1347,7 +1446,7 @@ export default function RealtorManagement() {
     }
 
     searchTimeoutRef.current = setTimeout(() => {
-      fetchAgents(1, limit, statusFilter, value);
+      fetchAgents(1, limit, statusFilter, value, agencyTypeFilter);
     }, 350);
   };
 
@@ -1356,7 +1455,15 @@ export default function RealtorManagement() {
     const newStatus = e.target.value;
     setStatusFilter(newStatus);
     setCurrentPage(1);
-    fetchAgents(1, limit, newStatus, searchTerm);
+    fetchAgents(1, limit, newStatus, searchTerm, agencyTypeFilter);
+  };
+
+  // Agency Type Filter change: All | dependent (has agency._id) | independent (no agency._id)
+  const handleAgencyTypeFilterChange = (e) => {
+    const newType = e.target.value;
+    setAgencyTypeFilter(newType);
+    setCurrentPage(1);
+    fetchAgents(1, limit, statusFilter, searchTerm, newType);
   };
 
   // Page Navigation Handlers
@@ -1369,13 +1476,14 @@ export default function RealtorManagement() {
     const newLimit = parseInt(e.target.value, 10);
     setLimit(newLimit);
     setCurrentPage(1);
-    fetchAgents(1, newLimit, statusFilter, searchTerm);
+    fetchAgents(1, newLimit, statusFilter, searchTerm, agencyTypeFilter);
   };
 
   // 2. GET AGENT BY ID: /admin/agents/:id (Loads detailed Agent + Leads + Stats)
   const handleInspectAgent = async (agent, defaultTab = 'credentials') => {
     setSelectedAgent(agent);
     setAgentDetails(null);
+    setAgentSyncStatus(null);
     setShowRejectForm(false);
     setRejectReason('');
     setLeadStatusFilter('All');
@@ -1384,18 +1492,85 @@ export default function RealtorManagement() {
 
     const agentId = agent._id || agent.id;
     try {
-      const res = await axios.get(`${baseUrl}/admin/agents/${agentId}`, {
-        headers: {
-          Authorization: `Bearer ${adminUser.token}`
-        }
-      });
+      const headers = {
+        Authorization: `Bearer ${adminUser.token}`
+      };
+      const res = await axios.get(`${baseUrl}/admin/agents/${agentId}`, { headers });
       const resData = res.data?.data || res.data || {};
       setAgentDetails(resData);
+
+      const detailedObj = resData?.agent || resData || {};
+      const hasAgency = Boolean(detailedObj.agency && (typeof detailedObj.agency === 'object' ? (detailedObj.agency._id || detailedObj.agency.id) : detailedObj.agency));
+      if (!hasAgency) {
+        try {
+          setSyncStatusLoading(true);
+          const syncRes = await axios.get(`${baseUrl}/admin/agents/${agentId}/sync-status`, { headers });
+          setAgentSyncStatus(syncRes.data?.data || syncRes.data || null);
+        } catch (syncErr) {
+          // silent fallback if sync status not yet initialized
+        } finally {
+          setSyncStatusLoading(false);
+        }
+      }
     } catch (err) {
       console.error('Failed to load detailed agent profile:', err);
       toast.error(err.response?.data?.message || 'Failed to fetch full agent details');
     } finally {
       setDrawerLoading(false);
+    }
+  };
+
+  // 2b. GET INDEPENDENT AGENT FEED SYNC STATUS: GET /api/admin/agents/:id/sync-status
+  const handleCheckAgentSyncStatus = async (agentId) => {
+    if (!agentId || !adminUser?.token) return;
+    try {
+      setSyncStatusLoading(true);
+      const headers = { Authorization: `Bearer ${adminUser.token}` };
+      const syncRes = await axios.get(`${baseUrl}/admin/agents/${agentId}/sync-status`, { headers });
+      const syncData = syncRes.data?.data || syncRes.data || {};
+      setAgentSyncStatus(syncData);
+      toast.success(`Sync status: ${syncData.syncStatus || 'checked'}${syncData.activePropertiesCount !== undefined ? ` • ${syncData.activePropertiesCount} active properties` : ''}`);
+    } catch (err) {
+      console.error('Failed to fetch independent agent sync status:', err);
+      toast.error(err.response?.data?.message || 'Could not retrieve feed sync status');
+    } finally {
+      setSyncStatusLoading(false);
+    }
+  };
+
+  // 2c. TRIGGER INDEPENDENT AGENT FEED SYNC: POST /api/admin/agents/:id/sync-feed
+  const handleSyncAgentFeed = async (agent, e) => {
+    if (e) e.stopPropagation();
+    const agentId = agent?._id || agent?.id;
+    if (!agentId || !adminUser?.token) return;
+
+    try {
+      setSyncingAgentId(agentId);
+      const headers = { Authorization: `Bearer ${adminUser.token}` };
+      const res = await axios.post(`${baseUrl}/admin/agents/${agentId}/sync-feed`, {}, { headers });
+
+      toast.success(res.data?.message || `Feed sync triggered for ${agent.name || 'Independent Agent'}`);
+
+      // Refresh live sync status from GET /admin/agents/:id/sync-status
+      try {
+        const syncRes = await axios.get(`${baseUrl}/admin/agents/${agentId}/sync-status`, { headers });
+        const syncData = syncRes.data?.data || syncRes.data || {};
+        if (selectedAgent && (selectedAgent._id || selectedAgent.id) === agentId) {
+          setAgentSyncStatus(syncData);
+        }
+      } catch (syncErr) {
+        // silent fallback
+      }
+
+      if (typeof onAddAuditLog === 'function') {
+        onAddAuditLog('Realtor', `Triggered XML/JSON feed sync for independent agent: ${agent.name || agentId}`);
+      }
+      fetchAgents(currentPage, limit, statusFilter, searchTerm, agencyTypeFilter);
+    } catch (err) {
+      console.error('Failed to sync independent agent feed:', err);
+      toast.error(err.response?.data?.message || 'Failed to sync agent feed');
+    } finally {
+      setSyncingAgentId(null);
     }
   };
 
@@ -1571,29 +1746,69 @@ export default function RealtorManagement() {
 
   // 5. UPDATE AGENT: /admin/agents/edit/:id
   const handleEditClick = async (agent) => {
+    const raw = agent.raw || agent;
     setEditingAgent(agent);
+
+    // Personal Info
     setFormName(agent.name !== '—' ? safeRenderText(agent.name, '') : '');
     setFormEmail(agent.email !== '—' ? safeRenderText(agent.email, '') : '');
     setFormPhone(safeRenderText(agent.phone, ''));
-    setFormAgencyName(agent.agencyName !== '—' ? safeRenderText(agent.agencyName || agent.agency, '') : '');
-
-    // 1. Initial extraction from agent or cached details
-    const agentId = agent._id || agent.id;
-    let initialLic = extractLicenseNumber(agent);
-    if (!initialLic && selectedAgent && (selectedAgent._id || selectedAgent.id) === agentId) {
-      initialLic = extractLicenseNumber(agentDetails?.agent || agentDetails || selectedAgent);
-    }
-    setFormLicenseNumber(initialLic);
-    setFormStatus(normalizeStatus(agent.status));
+    const rawImg = raw.profileImage || agent.profileImage || '';
     setFormProfileImageFile(null);
-    setFormProfileImagePreview(getMediaUrl(agent.profileImage) || '');
-    setFormDocumentFile(null);
-    setFormDocumentName(agent.document ? 'Current document on file' : '');
+    setFormProfileImageUrl(typeof rawImg === 'string' ? rawImg : '');
+    setFormProfileImagePreview(getMediaUrl(rawImg) || '');
+
+    // Account Status
+    setFormStatus(normalizeStatus(raw.status || agent.status));
+    setFormIsActive(raw.isActive !== undefined ? Boolean(raw.isActive) : (agent.isActive !== undefined ? Boolean(agent.isActive) : true));
+    setFormStatusReason(raw.rejectionReason || agent.rejectionReason || '');
+
+    // Agency Assign / Remove
+    const initAgencyObj = raw.agency && typeof raw.agency === 'object' ? raw.agency : null;
+    const initAgencyId = initAgencyObj?._id || initAgencyObj?.id || raw.agencyId || (typeof raw.agency === 'string' && /^[a-f\d]{24}$/i.test(raw.agency) ? raw.agency : '') || '';
+    const initAgencyName = initAgencyObj?.name || (agent.agencyName !== '—' ? safeRenderText(agent.agencyName || agent.agency, '') : '');
+    setFormAgencyId(initAgencyId);
+    setFormAgencyName(initAgencyName);
+
+    // Independent Agent Tier & Billing Cycle
+    const initTierObj = raw.tier && typeof raw.tier === 'object' ? raw.tier : null;
+    const initTierId = initTierObj?._id || initTierObj?.id || raw.tierId || (typeof raw.tier === 'string' && /^[a-f\d]{24}$/i.test(raw.tier) ? raw.tier : '') || '';
+    const initTierName = initTierObj?.name || raw.tierName || (typeof raw.tier === 'string' && !/^[a-f\d]{24}$/i.test(raw.tier) ? raw.tier : '');
+    setFormTierId(initTierId);
+    setFormTierName(initTierName);
+    const initBilling = (raw.subscription?.billingCycle || raw.billingCycle || agent.subscription?.billingCycle || agent.billingCycle || '').toLowerCase();
+    setFormBillingCycle(['monthly', 'yearly'].includes(initBilling) ? initBilling : '');
+
+    // KYC Details
+    const agentId = agent._id || agent.id;
+    setFormIdType(raw.idType || agent.idType || 'National ID');
+    setFormIdNumber(raw.idNumber || agent.idNumber || '');
+    setFormAeiNumber(raw.aeiNumber || agent.aeiNumber || extractLicenseNumber(agent) || '');
+    setFormEmployeeId(raw.employeeId || agent.employeeId || '');
+
+    setFormIdDocumentFrontFile(null);
+    setFormIdDocumentFrontName(raw.idDocumentFront ? 'Current front ID on file' : '');
+    setFormIdDocumentBackFile(null);
+    setFormIdDocumentBackName(raw.idDocumentBack ? 'Current back ID on file' : '');
+    setFormAeiCardFile(null);
+    setFormAeiCardName(raw.aeiCard ? 'Current AEI card on file' : '');
+    setFormAccreditationLetterFile(null);
+    setFormAccreditationLetterName(raw.accreditationLetter ? 'Current letter on file' : '');
+
+    // Independent Agent Feed Settings
+    const initFeedUrl = raw.feedUrl || raw.xmlFeedUrl || raw.jsonFeedUrl || '';
+    setFormFeedUrl(initFeedUrl);
+    setFormFeedFormat((raw.feedFormat || (raw.jsonFeedUrl && !raw.xmlFeedUrl ? 'JSON' : 'XML')).toUpperCase() === 'JSON' ? 'JSON' : 'XML');
+    setFormAutoSyncEnabled(Boolean(raw.autoSyncEnabled));
+
     if (agenciesList.length === 0) {
       fetchAgencies();
     }
+    if (tiersList.length === 0) {
+      fetchTiers();
+    }
 
-    // 2. Fetch full agent profile details via GET /admin/agents/:id to ensure license number and all fields are loaded
+    // Fetch full agent profile details via GET /admin/agents/:id to ensure all KYC, agency, and feed fields are loaded
     if (agentId && adminUser?.token) {
       try {
         setFetchingEditDetails(true);
@@ -1603,28 +1818,55 @@ export default function RealtorManagement() {
           }
         });
         const fullData = res.data?.data?.agent || res.data?.data || res.data?.agent || res.data || {};
-        const fetchedLicense = extractLicenseNumber(fullData);
-        if (fetchedLicense) {
-          setFormLicenseNumber(prev => (prev && prev.trim()) ? prev : fetchedLicense);
+
+        if (fullData.name) setFormName(safeRenderText(fullData.name, ''));
+        if (fullData.email) setFormEmail(safeRenderText(fullData.email, ''));
+        if (fullData.phone !== undefined) setFormPhone(safeRenderText(fullData.phone, ''));
+        if (fullData.profileImage) {
+          setFormProfileImageUrl(fullData.profileImage);
+          setFormProfileImagePreview(getMediaUrl(fullData.profileImage) || '');
         }
-        if (fullData.name && (!agent.name || agent.name === '—')) {
-          setFormName(prev => (prev && prev.trim()) ? prev : safeRenderText(fullData.name, ''));
+
+        if (fullData.status) setFormStatus(normalizeStatus(fullData.status));
+        if (fullData.isActive !== undefined) setFormIsActive(Boolean(fullData.isActive));
+        if (fullData.rejectionReason) setFormStatusReason(fullData.rejectionReason);
+
+        const fetchedAgencyObj = fullData.agency && typeof fullData.agency === 'object' ? fullData.agency : null;
+        const fetchedAgencyId = fetchedAgencyObj?._id || fetchedAgencyObj?.id || fullData.agencyId || (typeof fullData.agency === 'string' && /^[a-f\d]{24}$/i.test(fullData.agency) ? fullData.agency : '') || '';
+        const fetchedAgencyName = fetchedAgencyObj?.name || fullData.agencyName || (typeof fullData.agency === 'string' ? fullData.agency : '');
+        setFormAgencyId(fetchedAgencyId);
+        setFormAgencyName(safeRenderText(fetchedAgencyName, ''));
+
+        const fetchedTierObj = fullData.tier && typeof fullData.tier === 'object' ? fullData.tier : null;
+        const fetchedTierId = fetchedTierObj?._id || fetchedTierObj?.id || fullData.tierId || (typeof fullData.tier === 'string' && /^[a-f\d]{24}$/i.test(fullData.tier) ? fullData.tier : '') || '';
+        const fetchedTierName = fetchedTierObj?.name || fullData.tierName || (typeof fullData.tier === 'string' && !/^[a-f\d]{24}$/i.test(fullData.tier) ? fullData.tier : '');
+        setFormTierId(fetchedTierId);
+        setFormTierName(safeRenderText(fetchedTierName, ''));
+        const fetchedBilling = (fullData.subscription?.billingCycle || fullData.billingCycle || '').toLowerCase();
+        if (['monthly', 'yearly'].includes(fetchedBilling)) {
+          setFormBillingCycle(fetchedBilling);
         }
-        if (fullData.email && (!agent.email || agent.email === '—')) {
-          setFormEmail(prev => (prev && prev.trim()) ? prev : safeRenderText(fullData.email, ''));
+
+        if (fullData.idType) setFormIdType(fullData.idType);
+        if (fullData.idNumber !== undefined) setFormIdNumber(fullData.idNumber || '');
+        const fetchedAei = fullData.aeiNumber || extractLicenseNumber(fullData) || '';
+        if (fetchedAei) setFormAeiNumber(fetchedAei);
+        if (fullData.employeeId !== undefined) setFormEmployeeId(fullData.employeeId || '');
+
+        if (fullData.idDocumentFront) setFormIdDocumentFrontName('Current front ID on file');
+        if (fullData.idDocumentBack) setFormIdDocumentBackName('Current back ID on file');
+        if (fullData.aeiCard) setFormAeiCardName('Current AEI card on file');
+        if (fullData.accreditationLetter) setFormAccreditationLetterName('Current letter on file');
+
+        const fetchedFeedUrl = fullData.feedUrl || fullData.xmlFeedUrl || fullData.jsonFeedUrl || '';
+        setFormFeedUrl(fetchedFeedUrl);
+        if (fullData.feedFormat) {
+          setFormFeedFormat(String(fullData.feedFormat).toUpperCase() === 'JSON' ? 'JSON' : 'XML');
+        } else if (fullData.jsonFeedUrl && !fullData.xmlFeedUrl) {
+          setFormFeedFormat('JSON');
         }
-        if (fullData.phone && !agent.phone) {
-          setFormPhone(prev => (prev && prev.trim()) ? prev : safeRenderText(fullData.phone, ''));
-        }
-        const fullAgency = fullData.agencyName || fullData.agency?.name || fullData.agency;
-        if (fullAgency && (!agent.agencyName || agent.agencyName === '—')) {
-          setFormAgencyName(prev => (prev && prev.trim()) ? prev : safeRenderText(fullAgency, ''));
-        }
-        if (fullData.profileImage && !agent.profileImage) {
-          setFormProfileImagePreview(prev => prev || getMediaUrl(fullData.profileImage));
-        }
-        if (fullData.document && !agent.document) {
-          setFormDocumentName(prev => prev || 'Current document on file');
+        if (fullData.autoSyncEnabled !== undefined) {
+          setFormAutoSyncEnabled(Boolean(fullData.autoSyncEnabled));
         }
       } catch (err) {
         console.warn('Could not fetch detailed agent info for edit form:', err);
@@ -1642,11 +1884,11 @@ export default function RealtorManagement() {
     }
   };
 
-  const handleDocumentFileChange = (e) => {
+  const handleKycFileChange = (setterFile, setterName) => (e) => {
     const file = e.target.files[0];
     if (file) {
-      setFormDocumentFile(file);
-      setFormDocumentName(file.name);
+      setterFile(file);
+      setterName(file.name);
     }
   };
 
@@ -1660,26 +1902,57 @@ export default function RealtorManagement() {
       setActionLoading(agentId);
 
       const formData = new FormData();
+      // Personal Info
       formData.append('name', formName);
       formData.append('email', formEmail);
       formData.append('phone', formPhone);
-      formData.append('agencyName', formAgencyName);
-      formData.append('licenseNumber', formLicenseNumber);
-      formData.append('license', formLicenseNumber);
-      formData.append('licenseCode', formLicenseNumber);
-      if (editingAgent?.aeiNumber || editingAgent?.raw?.aeiNumber) {
-        formData.append('aeiNumber', formLicenseNumber);
-      }
-      if (editingAgent?.idNumber || editingAgent?.raw?.idNumber) {
-        formData.append('idNumber', editingAgent.idNumber || editingAgent.raw?.idNumber);
-      }
-
       if (formProfileImageFile) {
         formData.append('profileImage', formProfileImageFile);
+      } else if (formProfileImageUrl.trim()) {
+        formData.append('profileImage', formProfileImageUrl.trim());
       }
-      if (formDocumentFile) {
-        formData.append('document', formDocumentFile);
+
+      // Account Status
+      formData.append('status', formStatus);
+      formData.append('isActive', String(formIsActive));
+      if (formStatusReason.trim()) {
+        formData.append('reason', formStatusReason.trim());
+        formData.append('rejectionReason', formStatusReason.trim());
       }
+
+      // Agency Assign / Remove ("" makes independent and auto-updates tier/coverage/counts)
+      formData.append('agencyId', formAgencyId || '');
+      formData.append('agency', formAgencyId || '');
+
+      // Optional Tier & Billing Cycle (only allowed for independent agents)
+      if (!formAgencyId) {
+        if (formTierId) {
+          formData.append('tier', formTierId);
+        }
+        if (formBillingCycle) {
+          formData.append('billingCycle', formBillingCycle);
+        }
+      }
+
+      // KYC Details
+      formData.append('idType', formIdType);
+      formData.append('idNumber', formIdNumber);
+      formData.append('aeiNumber', formAeiNumber);
+      formData.append('employeeId', formEmployeeId);
+      if (formIdDocumentFrontFile) formData.append('idDocumentFront', formIdDocumentFrontFile);
+      if (formIdDocumentBackFile) formData.append('idDocumentBack', formIdDocumentBackFile);
+      if (formAeiCardFile) formData.append('aeiCard', formAeiCardFile);
+      if (formAccreditationLetterFile) formData.append('accreditationLetter', formAccreditationLetterFile);
+
+      // Independent Agent Feed Settings
+      formData.append('feedUrl', formFeedUrl.trim());
+      formData.append('feedFormat', formFeedFormat);
+      if (formFeedFormat === 'XML') {
+        formData.append('xmlFeedUrl', formFeedUrl.trim());
+      } else {
+        formData.append('jsonFeedUrl', formFeedUrl.trim());
+      }
+      formData.append('autoSyncEnabled', String(formAutoSyncEnabled));
 
       let res;
       try {
@@ -1713,12 +1986,15 @@ export default function RealtorManagement() {
         }
       }
 
-      // If status was changed in the edit form, update status via PUT /admin/agents/:id/status
-      if (formStatus && formStatus !== normalizeStatus(editingAgent.status)) {
+      // If status or reason changed, also sync via PUT /admin/agents/:id/status
+      if (formStatus !== normalizeStatus(editingAgent.status) || formStatusReason.trim()) {
         try {
-          await axios.put(`${baseUrl}/admin/agents/${agentId}/status`, {
-            status: formStatus
-          }, {
+          const statusPayload = { status: formStatus };
+          if (formStatusReason.trim()) {
+            statusPayload.reason = formStatusReason.trim();
+            statusPayload.rejectionReason = formStatusReason.trim();
+          }
+          await axios.put(`${baseUrl}/admin/agents/${agentId}/status`, statusPayload, {
             headers: {
               Authorization: `Bearer ${adminUser.token}`
             }
@@ -1731,6 +2007,10 @@ export default function RealtorManagement() {
       toast.success(res.data?.message || 'Realtor profile updated successfully');
 
       const updatedObj = res.data?.data?.agent || res.data?.agent || res.data?.data;
+      const selectedAg = agenciesList.find(ag => (ag._id || ag.id) === formAgencyId);
+      const resolvedAgencyName = formAgencyId
+        ? (selectedAg?.name || selectedAg?.agencyName || formAgencyName || '—')
+        : '—';
 
       setAgentsList(prev => prev.map(a => {
         if ((a._id || a.id) === agentId) {
@@ -1739,25 +2019,28 @@ export default function RealtorManagement() {
             name: formName,
             email: formEmail,
             phone: formPhone,
-            agency: formAgencyName,
-            agencyName: formAgencyName,
-            license: formLicenseNumber,
-            licenseNumber: formLicenseNumber,
-            licenseCode: formLicenseNumber,
-            aeiNumber: a.aeiNumber ? formLicenseNumber : a.aeiNumber,
+            agency: resolvedAgencyName,
+            agencyName: resolvedAgencyName,
+            idType: formIdType,
+            idNumber: formIdNumber,
+            aeiNumber: formAeiNumber,
+            employeeId: formEmployeeId,
+            license: formAeiNumber || formIdNumber || formEmployeeId,
+            licenseNumber: formAeiNumber || formIdNumber || formEmployeeId,
             status: formStatus || a.status,
-            profileImage: updatedObj?.profileImage || (formProfileImageFile ? formProfileImagePreview : a.profileImage),
-            document: updatedObj?.document || a.document
+            isActive: formIsActive,
+            profileImage: updatedObj?.profileImage || (formProfileImageFile ? formProfileImagePreview : formProfileImageUrl || a.profileImage)
           };
         }
         return a;
       }));
 
       if (typeof onAddAuditLog === 'function') {
-        onAddAuditLog('Realtor', `Modified agent profile details for ${formName} (${formAgencyName})`);
+        onAddAuditLog('Realtor', `Modified agent profile details for ${formName}`);
       }
 
       setEditingAgent(null);
+      fetchAgents(currentPage, limit, statusFilter, searchTerm);
     } catch (err) {
       console.error('Failed to update agent profile:', err);
       toast.error(err.response?.data?.message || 'Failed to update agent profile');
@@ -1835,7 +2118,8 @@ export default function RealtorManagement() {
     pendingLeads: agentDetails?.stats?.pendingLeads ?? leadsList.filter(l => (l.status || '').toLowerCase() === 'pending').length,
     approvedLeads: agentDetails?.stats?.approvedLeads ?? leadsList.filter(l => (l.status || '').toLowerCase() === 'approved').length,
     completedLeads: agentDetails?.stats?.completedLeads ?? leadsList.filter(l => (l.status || '').toLowerCase() === 'completed' || (l.status || '').toLowerCase() === 'won').length,
-    rejectedLeads: agentDetails?.stats?.rejectedLeads ?? leadsList.filter(l => (l.status || '').toLowerCase() === 'rejected').length
+    rejectedLeads: agentDetails?.stats?.rejectedLeads ?? leadsList.filter(l => (l.status || '').toLowerCase() === 'rejected').length,
+    closedLeads: agentDetails?.stats?.closedLeads ?? leadsList.filter(l => (l.status || '').toLowerCase() === 'closed').length
   };
 
   const filteredLeads = leadsList.filter(l => {
@@ -2020,7 +2304,7 @@ export default function RealtorManagement() {
 
         .realtor-stats-grid {
           display: grid;
-          grid-template-columns: repeat(5, 1fr);
+          grid-template-columns: repeat(6, 1fr);
           gap: 0.75rem;
         }
 
@@ -2186,8 +2470,19 @@ export default function RealtorManagement() {
           />
         </div>
 
-        <div className="flex-align-center realtor-filter-select-wrapper" style={{ gap: '0.5rem' }}>
+        <div className="flex-align-center realtor-filter-select-wrapper" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
           <Filter size={16} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
+          <select
+            className="form-control form-select realtor-filter-select"
+            style={{ width: '190px', padding: '0.5rem 2rem 0.5rem 1rem' }}
+            value={agencyTypeFilter}
+            onChange={handleAgencyTypeFilterChange}
+            title="Filter by Dependent (Agency) or Independent Agent"
+          >
+            <option value="All">All Agent Types</option>
+            <option value="dependent">Dependent (Agency)</option>
+            <option value="independent">Independent Agent</option>
+          </select>
           <select
             className="form-control form-select realtor-filter-select"
             style={{ width: '180px', padding: '0.5rem 2rem 0.5rem 1rem' }}
@@ -2258,9 +2553,15 @@ export default function RealtorManagement() {
                         </div>
                       </td>
                       <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
                           <Building size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-                          <span style={{ fontWeight: 500 }}>{safeRenderText(agent.agency || agent.agencyName)}</span>
+                          {agent.isDependent ? (
+                            <span style={{ fontWeight: 500 }}>{safeRenderText(agent.agency || agent.agencyName)}</span>
+                          ) : (
+                            <span className="badge badge-info" style={{ fontSize: '0.7rem', padding: '0.15rem 0.5rem', fontWeight: 600 }}>
+                              Independent
+                            </span>
+                          )}
                         </div>
                       </td>
                       {/* <td style={{ fontFamily: 'monospace', fontSize: '0.85rem' }}>{safeRenderText(agent.license || agent.licenseNumber)}</td> */}
@@ -2297,6 +2598,30 @@ export default function RealtorManagement() {
                           >
                             <Edit2 size={14} />
                           </button>
+                          {!agent.isDependent ? (
+                            <button
+                              className="btn btn-ghost btn-sm btn-icon"
+                              onClick={(e) => handleSyncAgentFeed(agent, e)}
+                              disabled={syncingAgentId === (agent._id || agent.id)}
+                              title="Trigger XML/JSON Feed Sync (Independent Agent)"
+                            >
+                              <RefreshCw
+                                size={14}
+                                className={syncingAgentId === (agent._id || agent.id) ? 'animate-spin' : ''}
+                                style={{ color: 'var(--primary)' }}
+                              />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm btn-icon"
+                              aria-hidden="true"
+                              tabIndex={-1}
+                              style={{ visibility: 'hidden', pointerEvents: 'none' }}
+                            >
+                              <RefreshCw size={14} />
+                            </button>
+                          )}
                           {/* Status Action Button: Opens the Change Agent Status Modal */}
                           <button
                             className={`btn btn-ghost btn-sm btn-icon ${normStatus === 'approved' ? 'text-success' : normStatus === 'pending' ? 'text-warning' : 'text-danger'}`}
@@ -2340,8 +2665,8 @@ export default function RealtorManagement() {
                         No realtors found
                       </p>
                       <p style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', margin: 0 }}>
-                        {searchTerm || statusFilter !== 'All'
-                          ? 'No registered realtors match your active search or status criteria.'
+                        {searchTerm || statusFilter !== 'All' || agencyTypeFilter !== 'All'
+                          ? 'No registered realtors match your active search or filter criteria.'
                           : 'There are currently no realtors registered on the platform.'}
                       </p>
                     </div>
@@ -2423,7 +2748,13 @@ export default function RealtorManagement() {
                   }}>
                     <div>
                       <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'block' }}>Brokerage Firm</span>
-                      <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{safeRenderText(agent.agency || agent.agencyName, '—')}</span>
+                      {agent.isDependent ? (
+                        <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{safeRenderText(agent.agency || agent.agencyName, '—')}</span>
+                      ) : (
+                        <span className="badge badge-info" style={{ fontSize: '0.68rem', padding: '0.1rem 0.45rem', fontWeight: 600, marginTop: '0.15rem' }}>
+                          Independent
+                        </span>
+                      )}
                     </div>
                     {/* <div>
                       <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'block' }}>License ID</span>
@@ -2468,6 +2799,21 @@ export default function RealtorManagement() {
                     >
                       <Edit2 size={15} />
                     </button>
+                    {!agent.isDependent && (
+                      <button
+                        className="btn btn-secondary btn-sm btn-icon"
+                        onClick={(e) => handleSyncAgentFeed(agent, e)}
+                        disabled={syncingAgentId === (agent._id || agent.id)}
+                        title="Trigger XML/JSON Feed Sync (Independent Agent)"
+                        style={{ width: '36px', height: '36px', padding: 0 }}
+                      >
+                        <RefreshCw
+                          size={15}
+                          className={syncingAgentId === (agent._id || agent.id) ? 'animate-spin' : ''}
+                          style={{ color: 'var(--primary)' }}
+                        />
+                      </button>
+                    )}
                     <button
                       className={`btn btn-secondary btn-sm btn-icon ${normStatus === 'approved' ? 'text-success' : normStatus === 'pending' ? 'text-warning' : 'text-danger'}`}
                       onClick={() => handleOpenStatusModal(agent)}
@@ -2504,6 +2850,7 @@ export default function RealtorManagement() {
                     })()}
                   </div>
                 </div>
+
               );
             })
           ) : (
@@ -2511,7 +2858,7 @@ export default function RealtorManagement() {
               <Building size={34} style={{ color: 'var(--text-muted)', opacity: 0.45, margin: '0 auto 0.5rem' }} />
               <p style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)', margin: 0 }}>No realtors found</p>
               <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: '0.2rem 0 0' }}>
-                {searchTerm || statusFilter !== 'All' ? 'No realtors match your active filters.' : 'There are currently no realtors registered.'}
+                {searchTerm || statusFilter !== 'All' || agencyTypeFilter !== 'All' ? 'No realtors match your active filters.' : 'There are currently no realtors registered.'}
               </p>
             </div>
           )}
@@ -2719,6 +3066,10 @@ export default function RealtorManagement() {
                       <span style={{ fontSize: '0.7rem', color: '#b91c1c', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600 }}>Rejected</span>
                       <p style={{ fontSize: '1.4rem', fontWeight: 800, margin: '0.2rem 0 0', color: '#dc2626' }}>{statsData.rejectedLeads}</p>
                     </div>
+                    <div style={{ background: 'rgba(100, 116, 139, 0.08)', border: '1px solid rgba(100, 116, 139, 0.25)', borderRadius: '10px', padding: '0.85rem 1rem', textAlign: 'center' }}>
+                      <span style={{ fontSize: '0.7rem', color: '#475569', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600 }}>Closed</span>
+                      <p style={{ fontSize: '1.4rem', fontWeight: 800, margin: '0.2rem 0 0', color: '#475569' }}>{statsData.closedLeads}</p>
+                    </div>
                   </div>
 
                   {/* Filter Leads by Status */}
@@ -2727,7 +3078,7 @@ export default function RealtorManagement() {
                       Inquiries List ({filteredLeads.length})
                     </span>
                     <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                      {['All', 'pending', 'approved', 'completed', 'rejected'].map(st => (
+                      {['All', 'pending', 'approved', 'completed', 'rejected', 'closed'].map(st => (
                         <button
                           key={st}
                           type="button"
@@ -2750,7 +3101,35 @@ export default function RealtorManagement() {
                         const clientEmail = clientUser.email || lead.email || '';
                         const clientPhone = clientUser.phone || lead.phone || '';
                         const userImg = getMediaUrl(clientUser.profileImage || lead.profileImage);
-                        const aiSheet = lead.aiLeadSheet;
+                        const rawAiSheet = lead.aiLeadSheet || {};
+                        const aiExt = lead.aiExtracted || {};
+                        const hasAiData = Boolean(
+                          lead.aiLeadSheet ||
+                          lead.aiExtracted ||
+                          lead.leadQuality ||
+                          (lead.leadScore !== undefined && lead.leadScore !== null) ||
+                          lead.aiSummary ||
+                          (Array.isArray(lead.scoringReasons) && lead.scoringReasons.length > 0)
+                        );
+                        const formatEnumText = (val) => (typeof val === 'string' ? val.replace(/_/g, ' ') : val);
+                        const aiSheet = hasAiData
+                          ? {
+                            ...rawAiSheet,
+                            leadQuality: rawAiSheet.leadQuality || lead.leadQuality,
+                            leadScore: rawAiSheet.leadScore ?? lead.leadScore,
+                            aiSummary: rawAiSheet.aiSummary || lead.aiSummary,
+                            scoringReasons: rawAiSheet.scoringReasons || lead.scoringReasons,
+                            scoredBy: rawAiSheet.scoredBy || lead.scoredBy,
+                            paymentMethod: rawAiSheet.paymentMethod || aiExt.paymentMethod,
+                            timeline: rawAiSheet.timeline || formatEnumText(aiExt.urgency),
+                            intent: rawAiSheet.intent || formatEnumText(aiExt.intent),
+                            contactPreference: rawAiSheet.contactPreference || formatEnumText(aiExt.contactPreference),
+                            preferredVisitTime: rawAiSheet.preferredVisitTime || aiExt.preferredVisitTime,
+                            suggestedNextAction: rawAiSheet.suggestedNextAction || aiExt.suggestedNextAction,
+                            mentionedBudget: rawAiSheet.mentionedBudget ?? aiExt.mentionedBudget,
+                            extractedAt: rawAiSheet.extractedAt || lead.updatedAt || lead.createdAt
+                          }
+                          : null;
 
                         return (
                           <div
@@ -2819,7 +3198,7 @@ export default function RealtorManagement() {
                             </div>
 
                             {/* Inquiry Message / Description */}
-                            {lead.description && (
+                            {(lead.description || lead.message) && (
                               <div style={{
                                 background: '#faf8f5',
                                 border: '1px solid rgba(10, 31, 57, 0.08)',
@@ -2833,7 +3212,25 @@ export default function RealtorManagement() {
                                 gap: '0.5rem'
                               }}>
                                 <MessageSquare size={14} style={{ color: 'var(--primary)', marginTop: '2px', flexShrink: 0 }} />
-                                <span>{lead.description}</span>
+                                <span>{lead.description || lead.message}</span>
+                              </div>
+                            )}
+
+                            {/* Closed Reason */}
+                            {lead.closedReason && (
+                              <div style={{
+                                background: 'rgba(100, 116, 139, 0.06)',
+                                border: '1px solid rgba(100, 116, 139, 0.2)',
+                                borderRadius: '6px',
+                                padding: '0.5rem 0.75rem',
+                                fontSize: '0.78rem',
+                                color: '#475569',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.4rem'
+                              }}>
+                                <strong>Closure Reason:</strong>
+                                <span>{lead.closedReason}</span>
                               </div>
                             )}
 
@@ -2873,8 +3270,42 @@ export default function RealtorManagement() {
                                     )}
                                   </div>
 
-                                  {aiSheet.leadQuality && renderLeadQualityBadge(aiSheet.leadQuality)}
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                                    {aiSheet.leadScore !== undefined && aiSheet.leadScore !== null && (
+                                      <span style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '0.25rem',
+                                        padding: '0.15rem 0.55rem',
+                                        borderRadius: '9999px',
+                                        fontSize: '0.68rem',
+                                        fontWeight: 700,
+                                        background: 'rgba(10, 31, 57, 0.08)',
+                                        color: 'var(--text-primary)',
+                                        border: '1px solid rgba(10, 31, 57, 0.14)'
+                                      }}>
+                                        Score: {aiSheet.leadScore}/100
+                                      </span>
+                                    )}
+                                    {aiSheet.leadQuality && renderLeadQualityBadge(aiSheet.leadQuality)}
+                                  </div>
                                 </div>
+
+                                {/* AI Summary */}
+                                {aiSheet.aiSummary && (
+                                  <div style={{
+                                    background: 'rgba(255, 255, 255, 0.85)',
+                                    border: '1px solid rgba(10, 31, 57, 0.08)',
+                                    borderRadius: '6px',
+                                    padding: '0.55rem 0.75rem',
+                                    fontSize: '0.78rem',
+                                    color: 'var(--text-primary)',
+                                    lineHeight: 1.45
+                                  }}>
+                                    <strong style={{ color: 'var(--text-secondary)', fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>AI Summary: </strong>
+                                    {aiSheet.aiSummary}
+                                  </div>
+                                )}
 
                                 {/* Key Insights Grid */}
                                 <div style={{
@@ -2896,7 +3327,7 @@ export default function RealtorManagement() {
                                       <DollarSign size={11} style={{ color: 'var(--primary)' }} /> Budget
                                     </span>
                                     <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                                      {aiSheet.verifiedBudget?.formatted || (aiSheet.verifiedBudget?.amount ? `${aiSheet.verifiedBudget.currency || '$'}${aiSheet.verifiedBudget.amount}` : 'Not specified')}
+                                      {aiSheet.verifiedBudget?.formatted || (aiSheet.verifiedBudget?.amount ? `${aiSheet.verifiedBudget.currency || '$'}${aiSheet.verifiedBudget.amount}` : (aiSheet.mentionedBudget || 'Not specified'))}
                                     </span>
                                   </div>
 
@@ -2936,25 +3367,102 @@ export default function RealtorManagement() {
                                     </span>
                                   </div>
 
-                                  {/* Preferred Property Type & Beds */}
+                                  {/* Preferred Property Type & Beds / Intent */}
+                                  {(aiSheet.preferredPropertyType || aiSheet.preferredBedrooms || !aiSheet.intent) ? (
+                                    <div style={{
+                                      background: '#ffffff',
+                                      border: '1px solid rgba(10, 31, 57, 0.08)',
+                                      borderRadius: '6px',
+                                      padding: '0.5rem 0.65rem',
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: '0.2rem'
+                                    }}>
+                                      <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                                        <Home size={11} style={{ color: 'var(--primary)' }} /> Property Type
+                                      </span>
+                                      <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-primary)', textTransform: 'capitalize' }}>
+                                        {(aiSheet.preferredPropertyType || 'Any Property').toLowerCase()}
+                                        {aiSheet.preferredBedrooms ? ` • ${aiSheet.preferredBedrooms} Beds` : ''}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <div style={{
+                                      background: '#ffffff',
+                                      border: '1px solid rgba(10, 31, 57, 0.08)',
+                                      borderRadius: '6px',
+                                      padding: '0.5rem 0.65rem',
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: '0.2rem'
+                                    }}>
+                                      <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                                        <Award size={11} style={{ color: 'var(--primary)' }} /> Intent
+                                      </span>
+                                      <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-primary)', textTransform: 'capitalize' }}>
+                                        {aiSheet.intent.toLowerCase()}
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  {/* Contact Preference */}
+                                  {aiSheet.contactPreference && (
+                                    <div style={{
+                                      background: '#ffffff',
+                                      border: '1px solid rgba(10, 31, 57, 0.08)',
+                                      borderRadius: '6px',
+                                      padding: '0.5rem 0.65rem',
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: '0.2rem'
+                                    }}>
+                                      <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                                        <Phone size={11} style={{ color: 'var(--primary)' }} /> Contact Via
+                                      </span>
+                                      <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-primary)', textTransform: 'capitalize' }}>
+                                        {aiSheet.contactPreference.toLowerCase()}
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* Scoring Reasons */}
+                                {Array.isArray(aiSheet.scoringReasons) && aiSheet.scoringReasons.length > 0 && (
                                   <div style={{
                                     background: '#ffffff',
                                     border: '1px solid rgba(10, 31, 57, 0.08)',
                                     borderRadius: '6px',
-                                    padding: '0.5rem 0.65rem',
+                                    padding: '0.55rem 0.75rem',
                                     display: 'flex',
                                     flexDirection: 'column',
-                                    gap: '0.2rem'
+                                    gap: '0.3rem'
                                   }}>
-                                    <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                                      <Home size={11} style={{ color: 'var(--primary)' }} /> Property Type
+                                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                                      Scoring Reasons
                                     </span>
-                                    <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-primary)', textTransform: 'capitalize' }}>
-                                      {(aiSheet.preferredPropertyType || 'Any Property').toLowerCase()}
-                                      {aiSheet.preferredBedrooms ? ` • ${aiSheet.preferredBedrooms} Beds` : ''}
-                                    </span>
+                                    <ul style={{ margin: 0, paddingLeft: '1.1rem', display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.77rem', color: 'var(--text-primary)' }}>
+                                      {aiSheet.scoringReasons.map((reason, idx) => (
+                                        <li key={idx}>{reason}</li>
+                                      ))}
+                                    </ul>
                                   </div>
-                                </div>
+                                )}
+
+                                {/* Suggested Next Action */}
+                                {aiSheet.suggestedNextAction && (
+                                  <div style={{
+                                    background: 'rgba(16, 185, 129, 0.08)',
+                                    border: '1px solid rgba(16, 185, 129, 0.25)',
+                                    borderRadius: '6px',
+                                    padding: '0.55rem 0.75rem',
+                                    fontSize: '0.78rem',
+                                    color: '#065f46',
+                                    lineHeight: 1.45
+                                  }}>
+                                    <strong>Suggested Next Action: </strong>
+                                    {aiSheet.suggestedNextAction}
+                                  </div>
+                                )}
 
                                 {/* Target Areas */}
                                 {Array.isArray(aiSheet.areasOfInterest) && aiSheet.areasOfInterest.length > 0 && (
@@ -3018,7 +3526,7 @@ export default function RealtorManagement() {
               ) : (
                 /* TAB 1: PROFILE, AGENCY & CREDENTIALS (DEFAULT ACTIVE) */
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', width: '100%' }}>
-                  
+
                   {/* 1. APPLICANT PERSONAL & ACCOUNT IDENTITY */}
                   <div style={{ background: '#faf8f5', padding: '1.25rem', border: '1px solid var(--border-color)', borderRadius: '12px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -3215,8 +3723,162 @@ export default function RealtorManagement() {
                     </div>
                   )}
 
+                  {/* 3b. INDEPENDENT AGENT FEED SYNC & STATUS */}
+                  {(!detailedAgent.agency || typeof detailedAgent.agency !== 'object') && (() => {
+                    const activeFeedUrl = agentSyncStatus?.feedUrl || detailedAgent.feedUrl || detailedAgent.xmlFeedUrl || detailedAgent.jsonFeedUrl || '';
+                    const activeFeedFormat = agentSyncStatus?.feedFormat || detailedAgent.feedFormat || (detailedAgent.jsonFeedUrl && !detailedAgent.xmlFeedUrl ? 'JSON' : 'XML');
+                    const activeAutoSync = agentSyncStatus?.autoSyncEnabled ?? detailedAgent.autoSyncEnabled;
+                    const liveSyncStatus = agentSyncStatus?.syncStatus || detailedAgent.syncStatus || 'idle';
+                    const liveLastSyncedAt = agentSyncStatus?.lastSyncedAt || detailedAgent.lastSyncedAt;
+                    const liveSyncStats = agentSyncStatus?.syncStats || detailedAgent.syncStats;
+                    const liveActiveProps = agentSyncStatus?.activePropertiesCount;
+                    const currentAgentId = detailedAgent._id || selectedAgent?._id || selectedAgent?.id;
+
+                    return (
+                      <div style={{
+                        background: 'linear-gradient(135deg, rgba(14, 165, 233, 0.05) 0%, rgba(255, 255, 255, 0.98) 100%)',
+                        padding: '1.25rem',
+                        border: '1px solid rgba(14, 165, 233, 0.28)',
+                        borderRadius: '12px',
+                        boxShadow: 'var(--shadow-sm)'
+                      }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                            <Rss size={18} style={{ color: 'var(--primary)' }} />
+                            <div>
+                              <h4 style={{ fontSize: '0.95rem', margin: 0, fontWeight: 700, color: 'var(--text-primary)' }}>
+                                Independent Agent Feed & Sync Telemetry
+                              </h4>
+                              <p style={{ margin: '0.15rem 0 0', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                                {liveLastSyncedAt ? `Last synced: ${new Date(liveLastSyncedAt).toLocaleString()}` : 'Not synced yet'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                            <span className="badge badge-info" style={{ fontSize: '0.7rem', padding: '0.2rem 0.5rem' }}>
+                              {String(activeFeedFormat).toUpperCase()}
+                            </span>
+                            <span
+                              className={`badge ${liveSyncStatus === 'success' ? 'badge-success' : liveSyncStatus === 'failed' ? 'badge-danger' : 'badge-warning'}`}
+                              style={{ fontSize: '0.7rem', padding: '0.2rem 0.5rem', textTransform: 'capitalize' }}
+                            >
+                              {liveSyncStatus}
+                            </span>
+                            {activeAutoSync !== undefined && (
+                              <span className={`badge ${activeAutoSync ? 'badge-success' : 'badge-secondary'}`} style={{ fontSize: '0.7rem', padding: '0.2rem 0.5rem' }}>
+                                Auto-Sync: {activeAutoSync ? 'ON' : 'OFF'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Feed URL + Action Buttons */}
+                        <div style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.5rem',
+                          flexWrap: 'wrap',
+                          background: '#ffffff',
+                          border: '1px solid var(--border-color)',
+                          borderRadius: '8px',
+                          padding: '0.55rem 0.75rem',
+                          marginBottom: liveSyncStats ? '0.85rem' : 0
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', overflow: 'hidden', flex: '1 1 200px' }}>
+                            <Rss size={14} style={{ color: 'var(--primary)', flexShrink: 0 }} />
+                            <code style={{ fontSize: '0.75rem', color: activeFeedUrl ? 'var(--text-primary)' : 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {activeFeedUrl || 'No feed URL configured'}
+                            </code>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexShrink: 0, flexWrap: 'wrap' }}>
+                            {activeFeedUrl && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm btn-icon"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(activeFeedUrl);
+                                  toast.success('Feed URL copied!');
+                                }}
+                                title="Copy Feed URL"
+                              >
+                                <Copy size={13} />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => handleCheckAgentSyncStatus(currentAgentId)}
+                              disabled={syncStatusLoading}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.3rem 0.65rem', fontSize: '0.75rem' }}
+                              title="Get XML/JSON feed sync status (GET /api/admin/agents/{id}/sync-status)"
+                            >
+                              <RefreshCw size={12} className={syncStatusLoading ? 'animate-spin' : ''} />
+                              <span>{syncStatusLoading ? 'Checking...' : 'Check Status'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => handleSyncAgentFeed(selectedAgent)}
+                              disabled={syncingAgentId === currentAgentId}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.3rem 0.65rem', fontSize: '0.75rem' }}
+                              title="Trigger instant XML/JSON feed sync (POST /api/admin/agents/{id}/sync-feed)"
+                            >
+                              <RefreshCw size={12} className={syncingAgentId === currentAgentId ? 'animate-spin' : ''} />
+                              <span>{syncingAgentId === currentAgentId ? 'Syncing...' : 'Sync Feed Now'}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Sync Stats Summary */}
+                        {liveSyncStats && (
+                          <div>
+                            <div style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'repeat(4, 1fr)',
+                              gap: '0.45rem',
+                              background: '#ffffff',
+                              border: '1px solid var(--border-color)',
+                              borderRadius: '8px',
+                              padding: '0.65rem'
+                            }}>
+                              <div style={{ textAlign: 'center' }}>
+                                <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontWeight: 600 }}>TOTAL</div>
+                                <div style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--text-primary)' }}>{liveSyncStats.total ?? 0}</div>
+                              </div>
+                              <div style={{ textAlign: 'center' }}>
+                                <div style={{ fontSize: '0.65rem', color: '#059669', fontWeight: 600 }}>INSERTED</div>
+                                <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#059669' }}>{liveSyncStats.inserted ?? 0}</div>
+                              </div>
+                              <div style={{ textAlign: 'center' }}>
+                                <div style={{ fontSize: '0.65rem', color: '#0284c7', fontWeight: 600 }}>UPDATED</div>
+                                <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0284c7' }}>{liveSyncStats.updated ?? 0}</div>
+                              </div>
+                              <div style={{ textAlign: 'center' }}>
+                                <div style={{ fontSize: '0.65rem', color: '#dc2626', fontWeight: 600 }}>FAILED</div>
+                                <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#dc2626' }}>{liveSyncStats.failed ?? 0}</div>
+                              </div>
+                            </div>
+
+                            {(liveSyncStats.lastDurationMs !== undefined || liveActiveProps !== undefined) && (
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '0.45rem', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                                {liveActiveProps !== undefined && (
+                                  <span>Active Catalog: <strong style={{ color: 'var(--text-primary)' }}>{liveActiveProps}</strong> properties</span>
+                                )}
+                                {liveSyncStats.lastDurationMs !== undefined && (
+                                  <span>Execution: <strong style={{ color: 'var(--text-primary)' }}>{liveSyncStats.lastDurationMs}ms</strong></span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {/* 4. SUBSCRIPTION TIER DETAILS */}
-                  {agentTier && (
+                  {(agentTier || detailedAgent.subscription || detailedAgent.billingCycle) && (
                     <div
                       style={{
                         background: 'linear-gradient(135deg, rgba(250, 179, 25, 0.08) 0%, rgba(250, 179, 25, 0.02) 100%)',
@@ -3225,36 +3887,98 @@ export default function RealtorManagement() {
                         padding: '1rem 1.25rem',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: '0.45rem'
+                        gap: '0.55rem'
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                           <Award size={18} style={{ color: 'var(--primary)' }} />
                           <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                            {agentTier.name || `Tier ${agentTier.tierLevel || 1}`}
+                            {agentTier?.name || (agentTier?.tierLevel !== undefined ? `Tier ${agentTier.tierLevel}` : 'Subscription & Plan Details')}
                           </h4>
                         </div>
-                        {agentTier.tierLevel !== undefined && (
-                          <span
-                            style={{
-                              padding: '0.2rem 0.65rem',
-                              borderRadius: '20px',
-                              fontSize: '0.75rem',
-                              fontWeight: 700,
-                              background: 'var(--primary)',
-                              color: '#0a1f39',
-                              boxShadow: '0 2px 4px rgba(250, 179, 25, 0.3)'
-                            }}
-                          >
-                            Tier Level {agentTier.tierLevel}
-                          </span>
-                        )}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                          {(detailedAgent.subscription?.billingCycle || detailedAgent.billingCycle) && (
+                            <span
+                              style={{
+                                padding: '0.2rem 0.65rem',
+                                borderRadius: '20px',
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                background: 'rgba(10, 31, 57, 0.08)',
+                                color: 'var(--text-primary)',
+                                textTransform: 'capitalize'
+                              }}
+                            >
+                              Billing: {detailedAgent.subscription?.billingCycle || detailedAgent.billingCycle}
+                            </span>
+                          )}
+                          {agentTier?.tierLevel !== undefined && (
+                            <span
+                              style={{
+                                padding: '0.2rem 0.65rem',
+                                borderRadius: '20px',
+                                fontSize: '0.75rem',
+                                fontWeight: 700,
+                                background: 'var(--primary)',
+                                color: '#0a1f39',
+                                boxShadow: '0 2px 4px rgba(250, 179, 25, 0.3)'
+                              }}
+                            >
+                              Tier Level {agentTier.tierLevel}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      {agentTier.description && (
-                        <p style={{ margin: '0.25rem 0 0', fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.45, whiteSpace: 'pre-line' }}>
+                      {agentTier?.description && (
+                        <p style={{ margin: '0.15rem 0 0', fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.45, whiteSpace: 'pre-line' }}>
                           {agentTier.description}
                         </p>
+                      )}
+                      {(detailedAgent.subscription || detailedAgent.billingCycle) && (
+                        <div
+                          className="realtor-identity-grid"
+                          style={{
+                            marginTop: '0.25rem',
+                            paddingTop: '0.6rem',
+                            borderTop: '1px solid rgba(250, 179, 25, 0.25)'
+                          }}
+                        >
+                          <p>
+                            <strong style={{ color: 'var(--text-secondary)' }}>Billing Cycle:</strong>{' '}
+                            <span style={{ fontWeight: 700, textTransform: 'capitalize', color: 'var(--text-primary)' }}>
+                              {detailedAgent.subscription?.billingCycle || detailedAgent.billingCycle || '—'}
+                            </span>
+                          </p>
+                          {detailedAgent.subscription?.status && (
+                            <p>
+                              <strong style={{ color: 'var(--text-secondary)' }}>Subscription Status:</strong>{' '}
+                              <span style={{ fontWeight: 700, textTransform: 'capitalize', color: detailedAgent.subscription.status === 'active' ? '#059669' : 'var(--text-primary)' }}>
+                                {detailedAgent.subscription.status}
+                              </span>
+                            </p>
+                          )}
+                          {detailedAgent.subscription?.amountPaid !== undefined && detailedAgent.subscription?.amountPaid !== null && (
+                            <p>
+                              <strong style={{ color: 'var(--text-secondary)' }}>Amount Paid:</strong>{' '}
+                              <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                                {detailedAgent.subscription.currency || 'USD'} {detailedAgent.subscription.amountPaid}
+                              </span>
+                            </p>
+                          )}
+                          {detailedAgent.subscription?.startDate && (
+                            <p>
+                              <strong style={{ color: 'var(--text-secondary)' }}>Start Date:</strong>{' '}
+                              <span>{new Date(detailedAgent.subscription.startDate).toLocaleDateString()}</span>
+                            </p>
+                          )}
+                          {detailedAgent.subscription?.endDate && (
+                            <p>
+                              <strong style={{ color: 'var(--text-secondary)' }}>End Date:</strong>{' '}
+                              <span>{new Date(detailedAgent.subscription.endDate).toLocaleDateString()}</span>
+                            </p>
+                          )}
+                        </div>
                       )}
                     </div>
                   )}
@@ -3293,10 +4017,70 @@ export default function RealtorManagement() {
                           {Array.isArray(detailedAgent.aiSearchHistory) ? detailedAgent.aiSearchHistory.length : 0} recorded
                         </span>
                       </p>
+                      {detailedAgent.aiComparisonUsage && (
+                        <p>
+                          <strong style={{ color: 'var(--text-secondary)' }}>AI Property Comparisons:</strong>{' '}
+                          <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                            {detailedAgent.aiComparisonUsage.count ?? 0} total ({detailedAgent.aiComparisonUsage.monthlyCount ?? 0} this month)
+                          </span>
+                        </p>
+                      )}
                     </div>
                   </div>
 
-                  {/* 6. DOCUMENT REVIEW SECTION WITH MULTI-DOCUMENT VIEWER & LIGHTBOX */}
+                  {/* 6. CLIENT LEADS & INQUIRIES STATS SUMMARY */}
+                  <div style={{
+                    background: '#ffffff',
+                    border: '1px solid var(--border-color)',
+                    borderRadius: '12px',
+                    padding: '1rem 1.25rem'
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                        <Users size={16} style={{ color: 'var(--primary)' }} />
+                        <h4 style={{ fontSize: '0.92rem', margin: 0, fontWeight: 700, color: 'var(--text-primary)' }}>
+                          Assigned Leads & Inquiries Summary
+                        </h4>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setActiveViewTab('leads')}
+                        style={{ fontSize: '0.75rem', color: 'var(--primary)', fontWeight: 600, padding: '0.2rem 0.5rem' }}
+                      >
+                        View Full Leads Tab →
+                      </button>
+                    </div>
+
+                    <div className="realtor-stats-grid">
+                      <div style={{ background: '#faf8f5', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.65rem 0.75rem', textAlign: 'center' }}>
+                        <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>Total</span>
+                        <p style={{ fontSize: '1.25rem', fontWeight: 800, margin: '0.15rem 0 0', color: 'var(--text-primary)' }}>{statsData.totalLeads}</p>
+                      </div>
+                      <div style={{ background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '8px', padding: '0.65rem 0.75rem', textAlign: 'center' }}>
+                        <span style={{ fontSize: '0.68rem', color: '#b47404', textTransform: 'uppercase', fontWeight: 600 }}>Pending</span>
+                        <p style={{ fontSize: '1.25rem', fontWeight: 800, margin: '0.15rem 0 0', color: '#d97706' }}>{statsData.pendingLeads}</p>
+                      </div>
+                      <div style={{ background: 'rgba(14, 165, 233, 0.08)', border: '1px solid rgba(14, 165, 233, 0.25)', borderRadius: '8px', padding: '0.65rem 0.75rem', textAlign: 'center' }}>
+                        <span style={{ fontSize: '0.68rem', color: '#0369a1', textTransform: 'uppercase', fontWeight: 600 }}>Approved</span>
+                        <p style={{ fontSize: '1.25rem', fontWeight: 800, margin: '0.15rem 0 0', color: '#0284c7' }}>{statsData.approvedLeads}</p>
+                      </div>
+                      <div style={{ background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.25)', borderRadius: '8px', padding: '0.65rem 0.75rem', textAlign: 'center' }}>
+                        <span style={{ fontSize: '0.68rem', color: '#047857', textTransform: 'uppercase', fontWeight: 600 }}>Completed</span>
+                        <p style={{ fontSize: '1.25rem', fontWeight: 800, margin: '0.15rem 0 0', color: '#059669' }}>{statsData.completedLeads}</p>
+                      </div>
+                      <div style={{ background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.25)', borderRadius: '8px', padding: '0.65rem 0.75rem', textAlign: 'center' }}>
+                        <span style={{ fontSize: '0.68rem', color: '#b91c1c', textTransform: 'uppercase', fontWeight: 600 }}>Rejected</span>
+                        <p style={{ fontSize: '1.25rem', fontWeight: 800, margin: '0.15rem 0 0', color: '#dc2626' }}>{statsData.rejectedLeads}</p>
+                      </div>
+                      <div style={{ background: 'rgba(100, 116, 139, 0.08)', border: '1px solid rgba(100, 116, 139, 0.25)', borderRadius: '8px', padding: '0.65rem 0.75rem', textAlign: 'center' }}>
+                        <span style={{ fontSize: '0.68rem', color: '#475569', textTransform: 'uppercase', fontWeight: 600 }}>Closed</span>
+                        <p style={{ fontSize: '1.25rem', fontWeight: 800, margin: '0.15rem 0 0', color: '#475569' }}>{statsData.closedLeads}</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 7. DOCUMENT REVIEW SECTION WITH MULTI-DOCUMENT VIEWER & LIGHTBOX */}
                   <RealtorDocumentSection agent={selectedAgent} details={detailedAgent} baseUrl={baseUrl} />
 
                   {/* Reject reason display if already rejected */}
@@ -3398,7 +4182,7 @@ export default function RealtorManagement() {
           <form
             className="modal-content"
             style={{
-              maxWidth: '620px',
+              maxWidth: '720px',
               width: '100%',
               maxHeight: '90vh',
               display: 'flex',
@@ -3408,7 +4192,14 @@ export default function RealtorManagement() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="modal-header" style={{ flexShrink: 0 }}>
-              <h3 style={{ margin: 0 }}>Update Realtor Profile</h3>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <h3 style={{ margin: 0 }}>Update Realtor Profile</h3>
+                {fetchingEditDetails && (
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                    <Loader2 size={12} className="animate-spin" /> Syncing details...
+                  </span>
+                )}
+              </div>
               <button type="button" className="btn btn-ghost btn-sm btn-icon" onClick={() => !editLoading && setEditingAgent(null)}>
                 <X size={16} />
               </button>
@@ -3424,158 +4215,421 @@ export default function RealtorManagement() {
                 overflowY: 'auto'
               }}
             >
-              {/* Profile Image Section */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap' }}>
-                <div style={{ position: 'relative' }}>
-                  {formProfileImagePreview ? (
-                    <img
-                      src={formProfileImagePreview}
-                      alt="Agent Avatar"
-                      style={{
-                        width: '72px',
-                        height: '72px',
-                        borderRadius: '50%',
-                        objectFit: 'cover',
-                        border: '3px solid var(--primary)',
-                        boxShadow: 'var(--shadow-sm)'
-                      }}
-                    />
-                  ) : (
-                    <RealtorAvatar
-                      src={editingAgent?.profileImage}
-                      name={formName || editingAgent?.name}
-                      size={72}
-                      fontSize="1.75rem"
-                      border="3px solid var(--primary)"
-                    />
-                  )}
-                </div>
-                <div style={{ flex: 1, minWidth: '180px' }}>
-                  <label className="form-label" style={{ marginBottom: '0.35rem' }}>Profile Picture</label>
-                  <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-                    <Upload size={14} />
-                    Choose New Avatar
-                    <input
-                      type="file"
-                      accept="image/*"
-                      style={{ display: 'none' }}
-                      onChange={handleProfileImageFileChange}
-                    />
-                  </label>
-                  <p style={{ margin: '0.3rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                    JPG, PNG, WebP up to 5MB
-                  </p>
-                </div>
-              </div>
+              {/* 1. PERSONAL INFO */}
+              <div style={{ background: '#faf8f5', padding: '1rem', border: '1px solid var(--border-color)', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                <h4 style={{ margin: 0, fontSize: '0.88rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <Users size={15} style={{ color: 'var(--primary)' }} /> Personal Info
+                </h4>
 
-              {/* Form Input Fields with responsive grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
-                <div className="form-group">
-                  <label className="form-label">Full Name *</label>
-                  <input
-                    type="text"
-                    className="form-control"
-                    value={formName}
-                    onChange={(e) => setFormName(e.target.value)}
-                    placeholder="e.g. Alex Johnson"
-                    required
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Email Address *</label>
-                  <input
-                    type="email"
-                    className="form-control"
-                    value={formEmail}
-                    onChange={(e) => setFormEmail(e.target.value)}
-                    placeholder="agent@agency.com"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
-                <div className="form-group">
-                  <label className="form-label">Phone Number</label>
-                  <input
-                    type="tel"
-                    className="form-control"
-                    value={formPhone}
-                    onChange={(e) => setFormPhone(e.target.value)}
-                    placeholder="e.g. +1 555-0199"
-                  />
-                </div>
-                <div className="form-group">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
-                    <label className="form-label" style={{ margin: 0, fontWeight: 600 }}>Agency Name *</label>
-                    {agenciesLoading && (
-                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                        <Loader2 size={11} className="animate-spin" /> Loading agencies...
-                      </span>
+                {/* Profile Image (File or URL String) */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '1.15rem', flexWrap: 'wrap' }}>
+                  <div style={{ position: 'relative' }}>
+                    {formProfileImagePreview ? (
+                      <img
+                        src={formProfileImagePreview}
+                        alt="Agent Avatar"
+                        style={{
+                          width: '68px',
+                          height: '68px',
+                          borderRadius: '50%',
+                          objectFit: 'cover',
+                          border: '3px solid var(--primary)',
+                          boxShadow: 'var(--shadow-sm)'
+                        }}
+                      />
+                    ) : (
+                      <RealtorAvatar
+                        src={editingAgent?.profileImage}
+                        name={formName || editingAgent?.name}
+                        size={68}
+                        fontSize="1.65rem"
+                        border="3px solid var(--primary)"
+                      />
                     )}
                   </div>
-                  <select
-                    className="form-control"
-                    value={formAgencyName}
-                    onChange={(e) => setFormAgencyName(e.target.value)}
-                    required
-                  >
-                    <option value="">Select an Agency...</option>
-                    {agenciesList.map((agency) => {
-                      const agencyName = agency.name || agency.agencyName || agency.title || 'Unnamed Agency';
-                      const agencyId = agency._id || agency.id || agencyName;
-                      return (
-                        <option key={agencyId} value={agencyName}>
-                          {agencyName} {agency.isActive === false ? '(Inactive)' : ''}
-                        </option>
-                      );
-                    })}
-                    {formAgencyName && !agenciesList.some(ag => (ag.name || ag.agencyName || ag.title) === formAgencyName) && (
-                      <option value={formAgencyName}>
-                        {formAgencyName} (Current)
-                      </option>
-                    )}
-                  </select>
-                </div>
-              </div>
-
-              <div className="form-group">
-                <label className="form-label" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span>License Number / Code *</span>
-                  {fetchingEditDetails && (
-                    <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 'normal', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                      <Loader2 size={11} className="animate-spin" /> Fetching credentials...
-                    </span>
-                  )}
-                </label>
-                <input
-                  type="text"
-                  className="form-control"
-                  value={formLicenseNumber}
-                  onChange={(e) => setFormLicenseNumber(e.target.value)}
-                  placeholder="e.g. LIC-2025-4512"
-                  required
-                />
-              </div>
-
-              {/* Document Upload Field */}
-              <div className="form-group" style={{ background: '#faf8f5', padding: '1rem', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
-                <label className="form-label" style={{ fontWeight: 600 }}>Licensing Document / Certificate</label>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '0.35rem', flexWrap: 'wrap' }}>
-                  <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-                    <Upload size={14} />
-                    Select Document (PDF/Image)
+                  <div style={{ flex: 1, minWidth: '220px', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <Upload size={14} />
+                        Upload Avatar File
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={handleProfileImageFileChange}
+                        />
+                      </label>
+                      {formProfileImageFile && (
+                        <span style={{ fontSize: '0.75rem', color: 'var(--primary)', fontWeight: 600 }}>
+                          {formProfileImageFile.name}
+                        </span>
+                      )}
+                    </div>
                     <input
-                      type="file"
-                      accept=".pdf,image/*"
-                      style={{ display: 'none' }}
-                      onChange={handleDocumentFileChange}
+                      type="text"
+                      className="form-control"
+                      style={{ fontSize: '0.8rem', padding: '0.4rem 0.65rem' }}
+                      value={formProfileImageUrl}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFormProfileImageUrl(val);
+                        setFormProfileImageFile(null);
+                        setFormProfileImagePreview(getMediaUrl(val) || val);
+                      }}
+                      placeholder="Or paste profileImage URL / path..."
                     />
-                  </label>
-                  <span style={{ fontSize: '0.8rem', color: formDocumentFile ? 'var(--primary)' : 'var(--text-muted)' }}>
-                    {formDocumentName || 'No document selected'}
-                  </span>
+                  </div>
                 </div>
+
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '0.85rem' }}>
+                  <div className="form-group">
+                    <label className="form-label">Full Name *</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={formName}
+                      onChange={(e) => setFormName(e.target.value)}
+                      placeholder="e.g. Monica Monzon"
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Email Address *</label>
+                    <input
+                      type="email"
+                      className="form-control"
+                      value={formEmail}
+                      onChange={(e) => setFormEmail(e.target.value)}
+                      placeholder="agent@agency.com"
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Phone Number</label>
+                    <input
+                      type="tel"
+                      className="form-control"
+                      value={formPhone}
+                      onChange={(e) => setFormPhone(e.target.value)}
+                      placeholder="e.g. +18095451798"
+                    />
+                  </div>
+                </div>
+
+              </div>
+
+              {/* 2. ACCOUNT STATUS & AGENCY ASSIGN / REMOVE */}
+              <div style={{ background: '#ffffff', padding: '1rem', border: '1px solid var(--border-color)', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                <h4 style={{ margin: 0, fontSize: '0.88rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <ShieldCheck size={15} style={{ color: 'var(--primary)' }} /> Account Status & Agency Assignment
+                </h4>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.85rem' }}>
+                  <div className="form-group">
+                    <label className="form-label">Account Status</label>
+                    <select
+                      className="form-control form-select"
+                      value={formStatus}
+                      onChange={(e) => setFormStatus(e.target.value)}
+                    >
+                      <option value="pending">Pending</option>
+                      <option value="approved">Approved</option>
+                      <option value="rejected">Rejected</option>
+                      <option value="suspended">Suspended</option>
+                    </select>
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label">Is Active</label>
+                    <select
+                      className="form-control form-select"
+                      value={formIsActive ? 'true' : 'false'}
+                      onChange={(e) => setFormIsActive(e.target.value === 'true')}
+                    >
+                      <option value="true">Active (true)</option>
+                      <option value="false">Inactive (false)</option>
+                    </select>
+                  </div>
+
+                  <div className="form-group">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                      <label className="form-label" style={{ margin: 0 }}>Agency Assign / Remove</label>
+                      {agenciesLoading && (
+                        <Loader2 size={11} className="animate-spin" style={{ color: 'var(--text-muted)' }} />
+                      )}
+                    </div>
+                    <select
+                      className="form-control form-select"
+                      value={formAgencyId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFormAgencyId(val);
+                        const found = agenciesList.find(ag => (ag._id || ag.id) === val);
+                        setFormAgencyName(found ? (found.name || found.agencyName || '') : '');
+                      }}
+                    >
+                      <option value="">Independent / No Agency (Remove)</option>
+                      {agenciesList.map((agency) => {
+                        const agName = agency.name || agency.agencyName || agency.title || 'Unnamed Agency';
+                        const agId = agency._id || agency.id;
+                        if (!agId) return null;
+                        return (
+                          <option key={agId} value={agId}>
+                            {agName} {agency.isActive === false ? '(Inactive)' : ''}
+                          </option>
+                        );
+                      })}
+                      {formAgencyId && !agenciesList.some(ag => (ag._id || ag.id) === formAgencyId) && (
+                        <option value={formAgencyId}>
+                          {formAgencyName || formAgencyId} (Current)
+                        </option>
+                      )}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Tier & Billing Cycle (Independent Agents Only) */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem' }}>
+                  <div className="form-group">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                      <label className="form-label" style={{ margin: 0 }}>Tier (Independent Only)</label>
+                      {tiersLoading && (
+                        <Loader2 size={11} className="animate-spin" style={{ color: 'var(--text-muted)' }} />
+                      )}
+                    </div>
+                    <select
+                      className="form-control form-select"
+                      value={formTierId}
+                      disabled={Boolean(formAgencyId)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFormTierId(val);
+                        const found = tiersList.find(t => (t._id || t.id) === val);
+                        setFormTierName(found ? (found.name || found.title || '') : '');
+                      }}
+                    >
+                      <option value="">-- Select Tier (Optional) --</option>
+                      {tiersList.map((tier) => {
+                        const tId = tier._id || tier.id;
+                        const tName = tier.name || tier.title || 'Unnamed Tier';
+                        if (!tId) return null;
+                        return (
+                          <option key={tId} value={tId}>
+                            {tName}
+                          </option>
+                        );
+                      })}
+                      {formTierId && !tiersList.some(t => (t._id || t.id) === formTierId) && (
+                        <option value={formTierId}>
+                          {formTierName || formTierId} (Current)
+                        </option>
+                      )}
+                    </select>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'block' }}>
+                      {formAgencyId
+                        ? 'Disabled while agent is assigned to an agency'
+                        : 'Optional Tier ID (only allowed for independent agents)'}
+                    </span>
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label">Billing Cycle (Independent Only)</label>
+                    <select
+                      className="form-control form-select"
+                      value={formBillingCycle}
+                      disabled={Boolean(formAgencyId)}
+                      onChange={(e) => setFormBillingCycle(e.target.value)}
+                    >
+                      <option value="">--</option>
+                      <option value="monthly">monthly (+1 month)</option>
+                      <option value="yearly">yearly (+12 months with 2 months free)</option>
+                    </select>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'block' }}>
+                      {formAgencyId
+                        ? 'Disabled while agent is assigned to an agency'
+                        : 'Optional billing cycle for independent agents'}
+                    </span>
+                  </div>
+                </div>
+
+
+                {(formStatus === 'rejected' || formStatus === 'suspended' || formStatusReason) && (
+                  <div className="form-group">
+                    <label className="form-label">Status Reason (Optional)</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={formStatusReason}
+                      onChange={(e) => setFormStatusReason(e.target.value)}
+                      placeholder="Reason for rejection or suspension..."
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* 3. KYC DETAILS */}
+              <div style={{ background: '#faf8f5', padding: '1rem', border: '1px solid var(--border-color)', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                <h4 style={{ margin: 0, fontSize: '0.88rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <FileCheck size={15} style={{ color: 'var(--primary)' }} /> KYC Details & Verification Documents
+                </h4>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '0.85rem' }}>
+                  <div className="form-group">
+                    <label className="form-label">ID Type</label>
+                    <select
+                      className="form-control form-select"
+                      value={formIdType}
+                      onChange={(e) => setFormIdType(e.target.value)}
+                    >
+                      <option value="National ID">National ID</option>
+                      <option value="Passport">Passport</option>
+                      <option value="Driver's License">Driver's License</option>
+                      <option value="Cedula">Cédula</option>
+                      {formIdType && !['National ID', 'Passport', "Driver's License", 'Cedula'].includes(formIdType) && (
+                        <option value={formIdType}>{formIdType}</option>
+                      )}
+                    </select>
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label">ID Number</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={formIdNumber}
+                      onChange={(e) => setFormIdNumber(e.target.value)}
+                      placeholder="e.g. 123456"
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label">AEI Number</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={formAeiNumber}
+                      onChange={(e) => setFormAeiNumber(e.target.value)}
+                      placeholder="e.g. AEI-2026-001"
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label">Employee ID</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={formEmployeeId}
+                      onChange={(e) => setFormEmployeeId(e.target.value)}
+                      placeholder="e.g. EMP-101"
+                    />
+                  </div>
+                </div>
+
+
+                {/* KYC Document File Uploads */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+                  <div style={{ background: '#ffffff', padding: '0.65rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                    <label className="form-label" style={{ fontSize: '0.75rem', marginBottom: '0.35rem' }}>ID Document Front (`idDocumentFront`)</label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer', fontSize: '0.72rem', padding: '0.25rem 0.55rem' }}>
+                        <Upload size={12} /> Choose File
+                        <input type="file" accept=".pdf,image/*" style={{ display: 'none' }} onChange={handleKycFileChange(setFormIdDocumentFrontFile, setFormIdDocumentFrontName)} />
+                      </label>
+                      <span style={{ fontSize: '0.72rem', color: formIdDocumentFrontFile ? 'var(--primary)' : 'var(--text-muted)', wordBreak: 'break-all' }}>
+                        {formIdDocumentFrontName || 'No file'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div style={{ background: '#ffffff', padding: '0.65rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                    <label className="form-label" style={{ fontSize: '0.75rem', marginBottom: '0.35rem' }}>ID Document Back (`idDocumentBack`)</label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer', fontSize: '0.72rem', padding: '0.25rem 0.55rem' }}>
+                        <Upload size={12} /> Choose File
+                        <input type="file" accept=".pdf,image/*" style={{ display: 'none' }} onChange={handleKycFileChange(setFormIdDocumentBackFile, setFormIdDocumentBackName)} />
+                      </label>
+                      <span style={{ fontSize: '0.72rem', color: formIdDocumentBackFile ? 'var(--primary)' : 'var(--text-muted)', wordBreak: 'break-all' }}>
+                        {formIdDocumentBackName || 'No file'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div style={{ background: '#ffffff', padding: '0.65rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                    <label className="form-label" style={{ fontSize: '0.75rem', marginBottom: '0.35rem' }}>AEI Card (`aeiCard`)</label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer', fontSize: '0.72rem', padding: '0.25rem 0.55rem' }}>
+                        <Upload size={12} /> Choose File
+                        <input type="file" accept=".pdf,image/*" style={{ display: 'none' }} onChange={handleKycFileChange(setFormAeiCardFile, setFormAeiCardName)} />
+                      </label>
+                      <span style={{ fontSize: '0.72rem', color: formAeiCardFile ? 'var(--primary)' : 'var(--text-muted)', wordBreak: 'break-all' }}>
+                        {formAeiCardName || 'No file'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div style={{ background: '#ffffff', padding: '0.65rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                    <label className="form-label" style={{ fontSize: '0.75rem', marginBottom: '0.35rem' }}>Accreditation Letter (`accreditationLetter`)</label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer', fontSize: '0.72rem', padding: '0.25rem 0.55rem' }}>
+                        <Upload size={12} /> Choose File
+                        <input type="file" accept=".pdf,image/*" style={{ display: 'none' }} onChange={handleKycFileChange(setFormAccreditationLetterFile, setFormAccreditationLetterName)} />
+                      </label>
+                      <span style={{ fontSize: '0.72rem', color: formAccreditationLetterFile ? 'var(--primary)' : 'var(--text-muted)', wordBreak: 'break-all' }}>
+                        {formAccreditationLetterName || 'No file'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+
+              {/* 4. INDEPENDENT AGENT FEED SETTINGS */}
+              <div style={{ background: '#ffffff', padding: '1rem', border: '1px solid var(--border-color)', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <h4 style={{ margin: 0, fontSize: '0.88rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <Building size={15} style={{ color: 'var(--primary)' }} /> Independent Agent Feed Settings
+                  </h4>
+                  {!formAgencyId && (
+                    <span className="badge badge-info" style={{ fontSize: '0.68rem' }}>Independent Mode</span>
+                  )}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '0.85rem' }}>
+                  <div className="form-group">
+                    <label className="form-label">Feed URL (`feedUrl`)</label>
+                    <input
+                      type="url"
+                      className="form-control"
+                      value={formFeedUrl}
+                      onChange={(e) => setFormFeedUrl(e.target.value)}
+                      placeholder="https://example.com/feed.xml"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Feed Format</label>
+                    <select
+                      className="form-control form-select"
+                      value={formFeedFormat}
+                      onChange={(e) => setFormFeedFormat(e.target.value)}
+                    >
+                      <option value="XML">XML</option>
+                      <option value="JSON">JSON</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Auto Sync</label>
+                    <select
+                      className="form-control form-select"
+                      value={formAutoSyncEnabled ? 'true' : 'false'}
+                      onChange={(e) => setFormAutoSyncEnabled(e.target.value === 'true')}
+                    >
+                      <option value="true">Enabled (true)</option>
+                      <option value="false">Disabled (false)</option>
+                    </select>
+                  </div>
+                </div>
+
               </div>
             </div>
 

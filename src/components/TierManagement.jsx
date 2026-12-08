@@ -62,9 +62,11 @@ export default function TierManagement() {
 
   // Edit Form Fields
   const [formName, setFormName] = useState('');
+  const [formTierLevel, setFormTierLevel] = useState(1);
   const [formDescription, setFormDescription] = useState('');
   const [formPrice, setFormPrice] = useState(0);
-  const [formDiscountPercentage, setFormDiscountPercentage] = useState(0);
+  const [formCurrency, setFormCurrency] = useState('USD');
+  const [formDurationDays, setFormDurationDays] = useState(30);
   const [formSearchPriorityWeight, setFormSearchPriorityWeight] = useState(1);
   const [formBadgeType, setFormBadgeType] = useState('NONE');
   const [formEnableShimmerAnimation, setFormEnableShimmerAnimation] = useState(false);
@@ -76,15 +78,41 @@ export default function TierManagement() {
 
   // Helper to extract tier pricing metrics
   const getTierPricing = useCallback((tier) => {
-    if (!tier) return { basePrice: 0, discount: 0, finalPrice: 0, currency: 'USD' };
-    const basePrice = tier.price ?? tier.pricing?.monthlyPrice ?? 0;
+    if (!tier) {
+      return {
+        basePrice: 0,
+        discount: 0,
+        finalPrice: 0,
+        monthlyPrice: 0,
+        yearlyOriginalPrice: 0,
+        yearlyPrice: 0,
+        yearlySavings: 0,
+        freeMonths: 0,
+        currency: 'USD'
+      };
+    }
+    const monthlyPrice = tier.pricing?.monthlyPrice ?? tier.price ?? 0;
     const discount = tier.discountPercentage ?? 0;
     let finalPrice = tier.finalPrice;
     if (finalPrice === undefined || finalPrice === null) {
-      finalPrice = discount > 0 ? Number((basePrice - (basePrice * discount) / 100).toFixed(2)) : basePrice;
+      finalPrice = discount > 0 ? Number((monthlyPrice - (monthlyPrice * discount) / 100).toFixed(2)) : monthlyPrice;
     }
-    const currency = tier.currency || tier.pricing?.currency || 'USD';
-    return { basePrice, discount, finalPrice, currency };
+    const yearlyOriginalPrice = tier.pricing?.yearlyOriginalPrice ?? Number((monthlyPrice * 12).toFixed(2));
+    const yearlyPrice = tier.pricing?.yearlyPrice ?? (discount > 0 ? Number((finalPrice * 12).toFixed(2)) : yearlyOriginalPrice);
+    const yearlySavings = tier.pricing?.yearlySavings ?? Math.max(0, Number((yearlyOriginalPrice - yearlyPrice).toFixed(2)));
+    const freeMonths = tier.pricing?.freeMonths ?? tier.freeMonths ?? 0;
+    const currency = tier.pricing?.currency || tier.currency || 'USD';
+    return {
+      basePrice: monthlyPrice,
+      discount,
+      finalPrice,
+      monthlyPrice,
+      yearlyOriginalPrice,
+      yearlyPrice,
+      yearlySavings,
+      freeMonths,
+      currency
+    };
   }, []);
 
   // 1. FETCH ALL TIERS: GET /admin/tiers
@@ -203,9 +231,11 @@ export default function TierManagement() {
 
     setEditingTier(currentTier);
     setFormName(currentTier.name || '');
+    setFormTierLevel(currentTier.tierLevel ?? 1);
     setFormDescription(currentTier.description || '');
     setFormPrice(currentTier.price ?? currentTier.pricing?.monthlyPrice ?? 0);
-    setFormDiscountPercentage(currentTier.discountPercentage ?? 0);
+    setFormCurrency(currentTier.currency || currentTier.pricing?.currency || 'USD');
+    setFormDurationDays(currentTier.durationDays ?? 30);
     setFormSearchPriorityWeight(currentTier.searchAndAI?.searchPriorityWeight ?? 1);
     setFormBadgeType(currentTier.uiAppearance?.badgeType || 'NONE');
     setFormEnableShimmerAnimation(Boolean(currentTier.uiAppearance?.enableShimmerAnimation));
@@ -226,15 +256,18 @@ export default function TierManagement() {
     }
 
     const tierId = editingTier._id || editingTier.id;
+    const numTierLevel = Number(formTierLevel) >= 1 ? Number(formTierLevel) : 1;
     const numPrice = Number(formPrice) >= 0 ? Number(formPrice) : 0;
-    const numDiscount = Number(formDiscountPercentage) >= 0 ? Number(formDiscountPercentage) : 0;
+    const numDurationDays = Number(formDurationDays) >= 1 ? Number(formDurationDays) : 30;
     const numSearchWeight = Number(formSearchPriorityWeight) >= 1 ? Number(formSearchPriorityWeight) : 1;
 
     const payload = {
       name: formName.trim(),
+      tierLevel: numTierLevel,
       description: formDescription.trim(),
       price: numPrice,
-      discountPercentage: numDiscount,
+      currency: (formCurrency || 'USD').trim().toUpperCase(),
+      durationDays: numDurationDays,
       searchAndAI: {
         searchPriorityWeight: numSearchWeight
       },
@@ -278,14 +311,10 @@ export default function TierManagement() {
 
       toast.success(res.data?.message || `Tier "${formName}" updated successfully`);
 
-      const calculatedFinal = numDiscount > 0
-        ? Number((numPrice - (numPrice * numDiscount) / 100).toFixed(2))
-        : numPrice;
-
       const updatedObj = res.data?.data || res.data?.tier || {
         ...editingTier,
         ...payload,
-        finalPrice: calculatedFinal,
+        finalPrice: numPrice,
         updatedAt: new Date().toISOString()
       };
 
@@ -726,9 +755,20 @@ export default function TierManagement() {
           {filteredTiers.map((tier) => {
             const isTopTier = tier.tierLevel === 3 || tier.uiAppearance?.badgeType === 'GOLDEN_STAR';
             const isProTier = tier.tierLevel === 2;
-            const { basePrice, discount, finalPrice, currency } = getTierPricing(tier);
-            const displayPrice = billingCycle === 'yearly' ? Number((finalPrice * 12).toFixed(2)) : finalPrice;
-            const displayOriginal = billingCycle === 'yearly' ? Number((basePrice * 12).toFixed(2)) : basePrice;
+            const {
+              basePrice,
+              discount,
+              finalPrice,
+              yearlyOriginalPrice,
+              yearlyPrice,
+              yearlySavings,
+              freeMonths,
+              currency
+            } = getTierPricing(tier);
+            const isYearly = billingCycle === 'yearly';
+            const displayPrice = isYearly ? yearlyPrice : finalPrice;
+            const displayOriginal = isYearly ? yearlyOriginalPrice : basePrice;
+            const hasSavings = isYearly ? yearlySavings > 0 : discount > 0;
 
             return (
               <div
@@ -745,8 +785,8 @@ export default function TierManagement() {
                   border: isTopTier
                     ? '2px solid rgba(250, 179, 25, 0.65)'
                     : isProTier
-                    ? '1.5px solid rgba(14, 165, 233, 0.45)'
-                    : '1px solid var(--border-color)',
+                      ? '1.5px solid rgba(14, 165, 233, 0.45)'
+                      : '1px solid var(--border-color)',
                   background: isTopTier
                     ? 'linear-gradient(180deg, rgba(255,255,255,0.98) 0%, rgba(253, 248, 238, 0.9) 100%)'
                     : 'var(--bg-surface)',
@@ -810,7 +850,7 @@ export default function TierManagement() {
                   flexDirection: 'column',
                   gap: '0.25rem'
                 }}>
-                  {discount > 0 ? (
+                  {hasSavings ? (
                     <>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', flexWrap: 'wrap' }}>
                         <span style={{ fontSize: '2rem', fontWeight: 800, color: 'var(--text-primary)' }}>
@@ -820,21 +860,27 @@ export default function TierManagement() {
                           ${displayOriginal}
                         </span>
                         <span className="badge badge-warning" style={{ fontSize: '0.7rem', padding: '0.15rem 0.45rem', fontWeight: 700 }}>
-                          {discount}% OFF
+                          {isYearly ? `Save $${yearlySavings}` : `${discount}% OFF`}
                         </span>
                       </div>
                       <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                        {currency} / {billingCycle === 'monthly' ? 'month' : 'year'}
+                        {currency} / {isYearly ? 'year' : 'month'}
+                        {isYearly && freeMonths > 0 ? ` • ${freeMonths} months free` : ''}
                       </span>
                     </>
                   ) : (
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.4rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.4rem', flexWrap: 'wrap' }}>
                       <span style={{ fontSize: '2rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                        {basePrice === 0 ? 'Free' : `$${displayPrice}`}
+                        {displayPrice === 0 ? 'Free' : `$${displayPrice}`}
                       </span>
-                      {basePrice > 0 && (
+                      {displayPrice > 0 && (
                         <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                          {currency} / {billingCycle === 'monthly' ? 'month' : 'year'}
+                          {currency} / {isYearly ? 'year' : 'month'}
+                        </span>
+                      )}
+                      {isYearly && freeMonths > 0 && displayPrice > 0 && (
+                        <span className="badge badge-success" style={{ fontSize: '0.7rem', padding: '0.15rem 0.45rem', fontWeight: 700 }}>
+                          {freeMonths} months free
                         </span>
                       )}
                     </div>
@@ -996,9 +1042,9 @@ export default function TierManagement() {
                 }}>
                   <th style={{ padding: '1rem 1.25rem' }}>Tier Plan</th>
                   <th style={{ padding: '1rem 1.25rem' }}>Level</th>
-                  <th style={{ padding: '1rem 1.25rem' }}>Base Price</th>
-                  <th style={{ padding: '1rem 1.25rem' }}>Discount</th>
-                  <th style={{ padding: '1rem 1.25rem' }}>Final Price</th>
+                  <th style={{ padding: '1rem 1.25rem' }}>Monthly Price</th>
+                  <th style={{ padding: '1rem 1.25rem' }}>Yearly Savings</th>
+                  <th style={{ padding: '1rem 1.25rem' }}>Yearly Price</th>
                   <th style={{ padding: '1rem 1.25rem' }}>Search AI Weight</th>
                   <th style={{ padding: '1rem 1.25rem' }}>UI Badge</th>
                   <th style={{ padding: '1rem 1.25rem' }}>WhatsApp</th>
@@ -1009,7 +1055,7 @@ export default function TierManagement() {
               </thead>
               <tbody>
                 {filteredTiers.map((tier) => {
-                  const { basePrice, discount, finalPrice, currency } = getTierPricing(tier);
+                  const { monthlyPrice, yearlyPrice, yearlyOriginalPrice, yearlySavings, freeMonths, currency } = getTierPricing(tier);
                   return (
                     <tr
                       key={tier._id || tier.id}
@@ -1032,19 +1078,32 @@ export default function TierManagement() {
                         </span>
                       </td>
                       <td style={{ padding: '1rem 1.25rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                        ${basePrice} {currency}
+                        {monthlyPrice === 0 ? 'Free' : `$${monthlyPrice} ${currency}`}
                       </td>
                       <td style={{ padding: '1rem 1.25rem' }}>
-                        {discount > 0 ? (
+                        {yearlySavings > 0 ? (
                           <span className="badge badge-warning" style={{ fontSize: '0.72rem' }}>
-                            {discount}% OFF
+                            Save ${yearlySavings}{freeMonths > 0 ? ` (${freeMonths}m free)` : ''}
                           </span>
+                        ) : freeMonths > 0 ? (
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>{freeMonths}m free</span>
                         ) : (
                           <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>—</span>
                         )}
                       </td>
                       <td style={{ padding: '1rem 1.25rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                        ${finalPrice} {currency}
+                        {yearlyPrice === 0 ? (
+                          'Free'
+                        ) : (
+                          <div>
+                            <span>${yearlyPrice} {currency}</span>
+                            {yearlyOriginalPrice > yearlyPrice && (
+                              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textDecoration: 'line-through', marginLeft: '0.4rem', fontWeight: 500 }}>
+                                ${yearlyOriginalPrice}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td style={{ padding: '1rem 1.25rem' }}>
                         <span className="badge badge-warning" style={{ fontSize: '0.72rem' }}>
@@ -1206,25 +1265,30 @@ export default function TierManagement() {
                       Pricing & Discount Matrix
                     </h4>
                     {(() => {
-                      const { basePrice, discount, finalPrice, currency } = getTierPricing(selectedTier);
+                      const { monthlyPrice, yearlyOriginalPrice, yearlyPrice, yearlySavings, freeMonths, currency } = getTierPricing(selectedTier);
                       return (
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem' }}>
                           <div style={{ padding: '0.85rem', borderRadius: 'var(--radius-sm)', background: 'rgba(0,0,0,0.02)', border: '1px solid var(--border-color)' }}>
-                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>Original Price</div>
+                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>Monthly Price</div>
                             <div style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: '0.2rem' }}>
-                              ${basePrice} <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)' }}>{currency}</span>
+                              {monthlyPrice === 0 ? 'Free' : `$${monthlyPrice}`} <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)' }}>{currency}</span>
                             </div>
                           </div>
                           <div style={{ padding: '0.85rem', borderRadius: 'var(--radius-sm)', background: 'rgba(0,0,0,0.02)', border: '1px solid var(--border-color)' }}>
-                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>Discount</div>
-                            <div style={{ fontSize: '1.15rem', fontWeight: 800, color: discount > 0 ? '#b47404' : 'var(--text-primary)', marginTop: '0.2rem' }}>
-                              {discount}%
+                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>Yearly Savings</div>
+                            <div style={{ fontSize: '1.15rem', fontWeight: 800, color: yearlySavings > 0 ? '#b47404' : 'var(--text-primary)', marginTop: '0.2rem' }}>
+                              ${yearlySavings} <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)' }}>({freeMonths}m free)</span>
                             </div>
                           </div>
                           <div style={{ padding: '0.85rem', borderRadius: 'var(--radius-sm)', background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.25)' }}>
-                            <div style={{ fontSize: '0.72rem', color: '#047857', fontWeight: 600 }}>Final Price</div>
+                            <div style={{ fontSize: '0.72rem', color: '#047857', fontWeight: 600 }}>Yearly Price</div>
                             <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#059669', marginTop: '0.2rem' }}>
-                              ${finalPrice} <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#047857' }}>{currency}</span>
+                              {yearlyPrice === 0 ? 'Free' : `$${yearlyPrice}`} <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#047857' }}>{currency}</span>
+                              {yearlyOriginalPrice > yearlyPrice && (
+                                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textDecoration: 'line-through', marginLeft: '0.35rem', fontWeight: 500 }}>
+                                  ${yearlyOriginalPrice}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -1430,18 +1494,35 @@ export default function TierManagement() {
                   General Tier Information
                 </h4>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                  <div className="form-group">
-                    <label className="form-label" style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.35rem' }}>
-                      Tier Name <span style={{ color: 'var(--danger)' }}>*</span>
-                    </label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      value={formName}
-                      onChange={(e) => setFormName(e.target.value)}
-                      placeholder="e.g. Tier 2 — Pro"
-                      required
-                    />
+                  <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.85rem' }}>
+                    <div className="form-group">
+                      <label className="form-label" style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.35rem' }}>
+                        Tier Name <span style={{ color: 'var(--danger)' }}>*</span>
+                      </label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={formName}
+                        onChange={(e) => setFormName(e.target.value)}
+                        placeholder="e.g. Official Founding Sponsor (Tier 3)"
+                        required
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label" style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.35rem' }}>
+                        Tier Level <span style={{ color: 'var(--danger)' }}>*</span>
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        className="form-control"
+                        value={formTierLevel}
+                        onChange={(e) => setFormTierLevel(e.target.value)}
+                        placeholder="3"
+                        required
+                      />
+                    </div>
                   </div>
 
                   <div className="form-group">
@@ -1489,15 +1570,15 @@ export default function TierManagement() {
                 </div>
               </div>
 
-              {/* Pricing & Discounts Section */}
+              {/* Pricing & Duration Section */}
               <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
                 <h4 style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.75rem' }}>
-                  Pricing & Discounts
+                  Pricing & Duration
                 </h4>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.85rem' }}>
                   <div className="form-group">
                     <label className="form-label" style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.35rem' }}>
-                      Base Price (USD) <span style={{ color: 'var(--danger)' }}>*</span>
+                      Base Price ({formCurrency || 'USD'}) <span style={{ color: 'var(--danger)' }}>*</span>
                     </label>
                     <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                       <span style={{ position: 'absolute', left: '0.75rem', color: 'var(--text-muted)', fontWeight: 700 }}>$</span>
@@ -1517,50 +1598,32 @@ export default function TierManagement() {
 
                   <div className="form-group">
                     <label className="form-label" style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.35rem' }}>
-                      Discount Percentage (%)
+                      Currency
                     </label>
-                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="1"
-                        className="form-control"
-                        style={{ paddingRight: '1.75rem' }}
-                        value={formDiscountPercentage}
-                        onChange={(e) => setFormDiscountPercentage(e.target.value)}
-                        placeholder="0"
-                      />
-                      <span style={{ position: 'absolute', right: '0.75rem', color: 'var(--text-muted)', fontWeight: 700 }}>%</span>
-                    </div>
+                    <select
+                      className="form-control"
+                      value={formCurrency}
+                      onChange={(e) => setFormCurrency(e.target.value)}
+                    >
+                      <option value="USD">USD</option>
+                      <option value="DOP">DOP</option>
+                      <option value="EUR">EUR</option>
+                    </select>
                   </div>
 
                   <div className="form-group">
                     <label className="form-label" style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.35rem' }}>
-                      Calculated Final Price
+                      Duration (Days)
                     </label>
-                    <div style={{
-                      padding: '0.55rem 0.85rem',
-                      borderRadius: 'var(--radius-sm)',
-                      background: 'rgba(16, 185, 129, 0.08)',
-                      border: '1px solid rgba(16, 185, 129, 0.25)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      height: '38px',
-                      boxSizing: 'border-box'
-                    }}>
-                      <span style={{ fontSize: '0.95rem', fontWeight: 800, color: '#047857' }}>
-                        ${Number(formDiscountPercentage) > 0
-                          ? (Number(formPrice) - (Number(formPrice) * Number(formDiscountPercentage)) / 100).toFixed(2)
-                          : Number(formPrice || 0).toFixed(2)} USD
-                      </span>
-                      {Number(formDiscountPercentage) > 0 && (
-                        <span className="badge badge-warning" style={{ fontSize: '0.68rem', padding: '0.1rem 0.4rem' }}>
-                          -{formDiscountPercentage}%
-                        </span>
-                      )}
-                    </div>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      className="form-control"
+                      value={formDurationDays}
+                      onChange={(e) => setFormDurationDays(e.target.value)}
+                      placeholder="30"
+                    />
                   </div>
                 </div>
               </div>
