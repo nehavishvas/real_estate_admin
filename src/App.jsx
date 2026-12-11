@@ -23,10 +23,12 @@ import Profile from './components/Profile';
 import ChangePassword from './components/ChangePassword';
 import HelpSupport from './components/HelpSupport';
 import HelpSupportEdit from './components/HelpSupportEdit';
+import ContactUs from './components/ContactUs';
+import Subscribers from './components/Subscribers';
 
 export default function App() {
   const { adminUser } = useStateContext();
-  console.log("Date:08-12-2026, Time:-17:01")
+  console.log("Date:10-12-2026, Time:-17:37")
 
   return (
     <>
@@ -100,6 +102,9 @@ export default function App() {
             <Route path="/privacy-edit" element={<Navigate to="/privacy-policy-edit" replace />} />
             <Route path="/help-support-edit" element={<HelpSupportEdit />} />
             <Route path="/help-edit" element={<Navigate to="/help-support-edit" replace />} />
+            <Route path="/contact-us" element={<ContactUs />} />
+            <Route path="/cms/contact-us" element={<Navigate to="/contact-us" replace />} />
+            <Route path="/subscribers" element={<Subscribers />} />
             <Route path="/settings" element={<SettingsComponent />} />
             <Route path="/logs" element={<AuditLogs />} />
             <Route path="/profile" element={<Profile />} />

@@ -108,7 +108,7 @@ export default function UserManagement() {
       imagePath = imagePath.url || imagePath.path || imagePath.uri || '';
     }
     if (!imagePath || typeof imagePath !== 'string') return null;
-    
+
     let clean = imagePath.trim().replace(/\\/g, '/');
     if (!clean) return null;
 
@@ -365,7 +365,7 @@ export default function UserManagement() {
         email: u.email || '',
         phone: u.phone || '',
         role: u.role ? (u.role.charAt(0).toUpperCase() + u.role.slice(1).toLowerCase()) : 'Buyer',
-        status: u.isActive !== false ? 'Active' : 'Suspended',
+        status: u.isActive !== false ? 'Active' : 'Inactive',
         isActive: u.isActive !== false,
         isEmailVerified: Boolean(u.isEmailVerified),
         profileImage: u.profileImage || u.profile_image || u.avatar || u.image || u.photo || u.profilePic || u.picture || u.avatarUrl || u.userImage || (u.user?.profileImage) || (u.user?.avatar) || '',
@@ -458,7 +458,7 @@ export default function UserManagement() {
       });
 
       const nextActive = !user.isActive;
-      const nextStatus = nextActive ? 'Active' : 'Suspended';
+      const nextStatus = nextActive ? 'Active' : 'Inactive';
 
       toast.success(res.data?.message || `User status updated to ${nextStatus}`);
 
@@ -857,7 +857,7 @@ export default function UserManagement() {
           <select className="form-control form-select" style={{ width: '140px', padding: '0.5rem 2rem 0.5rem 1rem' }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="All">All Statuses</option>
             <option value="Active">Active</option>
-            <option value="Suspended">Suspended</option>
+            <option value="Inactive">Inactive</option>
             {/* <option value="Pending">Pending</option> */}
           </select>
         </div>
@@ -936,7 +936,7 @@ export default function UserManagement() {
                           >
                             <Edit2 size={15} />
                           </button>
-                         
+
                           <button
                             className={`btn btn-ghost btn-sm btn-icon ${user.status === 'Active' ? 'text-danger' : 'text-success'}`}
                             onClick={() => handleToggleStatus(user)}
@@ -1576,31 +1576,31 @@ export default function UserManagement() {
               const aiSearchHistory = Array.isArray(userDetail?.aiSearchHistory)
                 ? userDetail.aiSearchHistory
                 : Array.isArray(selectedUserDetails?.aiSearchHistory)
-                ? selectedUserDetails.aiSearchHistory
-                : [];
+                  ? selectedUserDetails.aiSearchHistory
+                  : [];
               const aiChatUsage = userDetail?.aiChatUsage || selectedUserDetails?.aiChatUsage || { count: 0, lastUsedDate: null };
               const savedProperties = Array.isArray(selectedUserDetails?.savedProperties)
                 ? selectedUserDetails.savedProperties
                 : Array.isArray(userDetail?.savedProperties)
-                ? userDetail.savedProperties
-                : [];
+                  ? userDetail.savedProperties
+                  : [];
               const recentlyViewed = Array.isArray(userDetail?.recentlyViewed)
                 ? userDetail.recentlyViewed
                 : Array.isArray(selectedUserDetails?.recentlyViewed)
-                ? selectedUserDetails.recentlyViewed
-                : Array.isArray(selectedUser?.recentlyViewed)
-                ? selectedUser.recentlyViewed
-                : [];
+                  ? selectedUserDetails.recentlyViewed
+                  : Array.isArray(selectedUser?.recentlyViewed)
+                    ? selectedUser.recentlyViewed
+                    : [];
 
               const displayedAiSearches = aiSearchFilter.trim()
                 ? aiSearchHistory.filter(item => {
-                    const q = aiSearchFilter.toLowerCase().trim();
-                    const queryMatch = item.query && item.query.toLowerCase().includes(q);
-                    const filterPropType = item.extractedFilters?.propertyType && String(item.extractedFilters.propertyType).toLowerCase().includes(q);
-                    const filterListingType = item.extractedFilters?.listingType && String(item.extractedFilters.listingType).toLowerCase().includes(q);
-                    const filterLocation = item.extractedFilters?.location && String(item.extractedFilters.location).toLowerCase().includes(q);
-                    return Boolean(queryMatch || filterPropType || filterListingType || filterLocation);
-                  })
+                  const q = aiSearchFilter.toLowerCase().trim();
+                  const queryMatch = item.query && item.query.toLowerCase().includes(q);
+                  const filterPropType = item.extractedFilters?.propertyType && String(item.extractedFilters.propertyType).toLowerCase().includes(q);
+                  const filterListingType = item.extractedFilters?.listingType && String(item.extractedFilters.listingType).toLowerCase().includes(q);
+                  const filterLocation = item.extractedFilters?.location && String(item.extractedFilters.location).toLowerCase().includes(q);
+                  return Boolean(queryMatch || filterPropType || filterListingType || filterLocation);
+                })
                 : aiSearchHistory;
 
               const totalMatchedProperties = aiSearchHistory.reduce((acc, curr) => {
@@ -1637,8 +1637,16 @@ export default function UserManagement() {
                           <span className={`badge ${selectedUser.role === 'Buyer' ? 'badge-primary' : 'badge-info'}`} style={{ fontSize: '0.7rem' }}>
                             {userDetail.role || selectedUser.role}
                           </span>
-                          <span className={`badge ${(userDetail.status === 'Active' || userDetail.status === 'approved' || userDetail.isActive) ? 'badge-success' : 'badge-danger'}`} style={{ fontSize: '0.7rem' }}>
-                            {userDetail.status || selectedUser.status}
+                          <span
+                            className={`badge ${(userDetail.isActive ?? selectedUser.isActive)
+                                ? 'badge-success'
+                                : 'badge-danger'
+                              }`}
+                            style={{ fontSize: '0.7rem' }}
+                          >
+                            {(userDetail.isActive ?? selectedUser.isActive)
+                              ? 'Active'
+                              : 'Inactive'}
                           </span>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', marginTop: '0.2rem', fontSize: '0.78rem', color: 'var(--text-secondary)', flexWrap: 'wrap', minWidth: 0 }}>
@@ -2062,8 +2070,30 @@ export default function UserManagement() {
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                                   {savedProperties.map((p, i) => {
                                     const propTitle = getPropertyTitle(p.title);
-                                    const propLocation = getPropertyLocation(p.location);
-                                    const propImg = getPropertyImage(p.images);
+                                    const propLocation =
+                                      getPropertyLocation(p.location) ||
+                                      [p.address, p.town, p.region].filter(Boolean).join(', ') ||
+                                      p.country_name?.en ||
+                                      p.country_name?.es ||
+                                      p.country ||
+                                      '';
+                                    const propImg = getPropertyImage(Array.isArray(p.photos) && p.photos.length > 0 ? p.photos : p.images);
+                                    const propType = p.propertyType || p.type || '';
+                                    const propAction = p.listingType || (p.action ? String(p.action).toUpperCase() : '');
+                                    const propBeds = p.bedrooms ?? p.beds;
+                                    const propBaths = p.bathrooms ?? p.baths;
+                                    const propSize = p.size ?? p.surface_area?.built;
+                                    const propSizeUnit = p.sizeUnit || (p.surface_area?.built != null ? 'm²' : 'sq ft');
+
+                                    const rawAmenities = Array.isArray(p.amenities) && p.amenities.length > 0
+                                      ? p.amenities
+                                      : (Array.isArray(p.features?.en) && p.features.en.length > 0
+                                        ? (p.features.en[1] || p.features.en[0]).split(',').map(s => s.trim()).filter(Boolean)
+                                        : Array.isArray(p.features?.es) && p.features.es.length > 0
+                                          ? p.features.es[0].split(',').map(s => s.trim()).filter(Boolean)
+                                          : Array.isArray(p.features)
+                                            ? p.features
+                                            : []);
 
                                     return (
                                       <div
@@ -2100,16 +2130,26 @@ export default function UserManagement() {
                                           <div style={{ flex: 1, minWidth: '200px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                                             <div>
                                               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.2rem', flexWrap: 'wrap' }}>
-                                                {p.propertyType && (
+                                                {propType && (
                                                   <span className="badge badge-primary" style={{ fontSize: '0.68rem', padding: '2px 6px' }}>
-                                                    {p.propertyType}
+                                                    {propType}
                                                   </span>
                                                 )}
-                                                {p.listingType && (
+                                                {propAction && (
                                                   <span className="badge badge-info" style={{ fontSize: '0.68rem', padding: '2px 6px' }}>
-                                                    {p.listingType}
+                                                    {propAction}
                                                   </span>
                                                 )}
+                                                {p.status && (
+                                                  <span className={`badge ${String(p.status).toLowerCase() === 'available' ? 'badge-success' : 'badge-warning'}`} style={{ fontSize: '0.68rem', padding: '2px 6px', textTransform: 'capitalize' }}>
+                                                    {p.status}
+                                                  </span>
+                                                )}
+                                                {/* {p.ref && (
+                                                  <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                                                    {p.ref}
+                                                  </span>
+                                                )} */}
                                               </div>
                                               <h5 style={{ fontSize: '0.875rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)', lineHeight: 1.3, wordBreak: 'break-word' }}>
                                                 {propTitle}
@@ -2121,34 +2161,36 @@ export default function UserManagement() {
                                               )}
                                             </div>
 
-                                            {p.price && (
+                                            {p.price != null && (
                                               <div style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--primary)', marginTop: '0.25rem' }}>
-                                                ${Number(p.price).toLocaleString()}
-                                                {p.listingType === 'RENT' && <span style={{ fontSize: '0.75rem', fontWeight: 400, color: 'var(--text-secondary)' }}> /month</span>}
+                                                ${Number(p.price).toLocaleString()} {p.currency || 'USD'}
+                                                {propAction === 'RENT' && <span style={{ fontSize: '0.75rem', fontWeight: 400, color: 'var(--text-secondary)' }}> /month</span>}
                                               </div>
                                             )}
                                           </div>
                                         </div>
 
-                                        <div style={{
-                                          display: 'flex',
-                                          alignItems: 'center',
-                                          gap: '0.85rem',
-                                          padding: '0.5rem 0.85rem',
-                                          background: '#faf8f5',
-                                          borderTop: '1px solid rgba(10, 31, 57, 0.06)',
-                                          fontSize: '0.75rem',
-                                          color: 'var(--text-secondary)',
-                                          flexWrap: 'wrap'
-                                        }}>
-                                          {p.bedrooms != null && <span>🛏️ {p.bedrooms} Beds</span>}
-                                          {p.bathrooms != null && <span>🚿 {p.bathrooms} Baths</span>}
-                                          {p.size && <span>📐 {Number(p.size).toLocaleString()} {p.sizeUnit || 'sq ft'}</span>}
-                                        </div>
+                                        {(propBeds != null || propBaths != null || propSize != null) && (
+                                          <div style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '0.85rem',
+                                            padding: '0.5rem 0.85rem',
+                                            background: '#faf8f5',
+                                            borderTop: '1px solid rgba(10, 31, 57, 0.06)',
+                                            fontSize: '0.75rem',
+                                            color: 'var(--text-secondary)',
+                                            flexWrap: 'wrap'
+                                          }}>
+                                            {propBeds != null && <span>🛏️ {propBeds} Beds</span>}
+                                            {propBaths != null && <span>🚿 {propBaths} Baths</span>}
+                                            {propSize != null && <span>📐 {Number(propSize).toLocaleString()} {propSizeUnit}</span>}
+                                          </div>
+                                        )}
 
-                                        {p.amenities && p.amenities.length > 0 && (
+                                        {rawAmenities.length > 0 && (
                                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', padding: '0.5rem 0.85rem', borderTop: '1px solid rgba(10, 31, 57, 0.04)' }}>
-                                            {p.amenities.slice(0, 4).map((amenity, aIdx) => {
+                                            {rawAmenities.slice(0, 6).map((amenity, aIdx) => {
                                               const aName = typeof amenity === 'object' && amenity.name
                                                 ? (typeof amenity.name === 'object' ? (amenity.name.en || amenity.name.es || Object.values(amenity.name)[0]) : amenity.name)
                                                 : (typeof amenity === 'string' && !/^[0-9a-fA-F]{24}$/.test(amenity) ? amenity : null);
@@ -2387,7 +2429,7 @@ export default function UserManagement() {
                         ) : selectedUser.status === 'Active' ? (
                           <>
                             <UserX size={14} />
-                            Suspend User
+                            Inactive User
                           </>
                         ) : (
                           <>

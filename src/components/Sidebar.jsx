@@ -25,7 +25,9 @@ import {
   RefreshCw,
   Clock,
   X,
-  HelpCircle
+  HelpCircle,
+  Mail,
+  UserPlus
 } from 'lucide-react';
 
 export default function Sidebar({
@@ -172,6 +174,8 @@ export default function Sidebar({
         { id: 'help-support-edit', label: 'Edit Content', path: '/help-support-edit', icon: Edit3 }
       ]
     },
+    { id: 'contact-us', label: 'Contact Us', icon: Mail, roles: ['Admin'] },
+    { id: 'subscribers', label: 'Subscribers', icon: UserPlus, roles: ['Admin'] },
     { id: 'settings', label: 'System Settings', icon: Settings, roles: ['Admin'] },
     { id: 'logs', label: 'Audit & System Logs', icon: History, roles: ['Admin'] },
   ];

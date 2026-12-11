@@ -965,7 +965,6 @@ export default function RealtorManagement() {
   const [formProfileImagePreview, setFormProfileImagePreview] = useState('');
   // Account Status
   const [formStatus, setFormStatus] = useState('approved'); // 'pending' | 'approved' | 'rejected' | 'suspended'
-  const [formIsActive, setFormIsActive] = useState(true);
   const [formStatusReason, setFormStatusReason] = useState('');
   // Agency Assign / Remove
   const [formAgencyId, setFormAgencyId] = useState('');
@@ -1009,121 +1008,48 @@ export default function RealtorManagement() {
     return 'pending';
   };
 
-  // Status Badge UI (Clean text display without background fill)
-  const renderStatusBadge = (status, isActive) => {
-    if (isActive === false) {
-      return (
-        <span
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.35rem',
-            background: 'transparent',
-            border: 'none',
-            padding: 0,
-            fontWeight: 600,
-            fontSize: '0.8125rem',
-            color: 'hsl(350, 89%, 45%)'
-          }}
-        >
-          <UserX size={13} /> Inactive
-        </span>
-      );
-    }
+  // Status Badge UI (Shows approval status)
+  const renderStatusBadge = (status) => {
     const norm = normalizeStatus(status);
-    if (norm === 'approved') {
-      return (
-        <span
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.35rem',
-            background: 'transparent',
-            border: 'none',
-            padding: 0,
-            fontWeight: 600,
-            fontSize: '0.8125rem',
-            color: 'hsl(142, 70%, 35%)'
-          }}
-        >
-          <CheckCircle size={13} /> Approved
-        </span>
-      );
-    }
-    if (norm === 'pending') {
-      return (
-        <span
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.35rem',
-            background: 'transparent',
-            border: 'none',
-            padding: 0,
-            fontWeight: 600,
-            fontSize: '0.8125rem',
-            color: 'hsl(38, 92%, 40%)'
-          }}
-        >
-          <Clock size={13} /> Pending
-        </span>
-      );
-    }
-    if (norm === 'suspended') {
-      return (
-        <span
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.35rem',
-            background: 'transparent',
-            border: 'none',
-            padding: 0,
-            fontWeight: 600,
-            fontSize: '0.8125rem',
-            color: 'hsl(350, 89%, 45%)'
-          }}
-        >
-          <UserX size={13} /> Suspended
-        </span>
-      );
-    }
-    if (norm === 'rejected') {
-      return (
-        <span
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.35rem',
-            background: 'transparent',
-            border: 'none',
-            padding: 0,
-            fontWeight: 600,
-            fontSize: '0.8125rem',
-            color: 'hsl(350, 89%, 45%)'
-          }}
-        >
-          <XCircle size={13} /> Rejected
-        </span>
-      );
-    }
-    return (
+    const statusMap = {
+      approved: { label: 'Approved', color: 'hsl(142, 70%, 35%)', Icon: CheckCircle },
+      pending: { label: 'Pending', color: 'hsl(38, 92%, 40%)', Icon: Clock },
+      suspended: { label: 'Suspended', color: 'hsl(350, 89%, 45%)', Icon: UserX },
+      rejected: { label: 'Rejected', color: 'hsl(350, 89%, 45%)', Icon: XCircle }
+    };
+    const statusInfo = statusMap[norm];
+
+    return statusInfo ? (
       <span
         style={{
           display: 'inline-flex',
           alignItems: 'center',
-          gap: '0.35rem',
-          background: 'transparent',
-          border: 'none',
-          padding: 0,
+          gap: '0.3rem',
           fontWeight: 600,
           fontSize: '0.8125rem',
-          color: isActive !== false ? 'hsl(142, 70%, 35%)' : 'hsl(350, 89%, 45%)'
+          color: statusInfo.color
         }}
       >
-        {isActive !== false ? <CheckCircle size={13} /> : <UserX size={13} />} {isActive !== false ? 'Active' : 'Inactive'}
+        <statusInfo.Icon size={13} /> {statusInfo.label}
       </span>
+    ) : (
+      <span style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', fontWeight: 600 }}>—</span>
     );
+  };
+
+  // Resolve agent tier label from object, string ID, or tiersList
+  const getAgentTierLabel = (agent) => {
+    if (!agent) return null;
+    const rawTier = agent.tier || agent.raw?.tier || agent.raw?.agency?.tier;
+    if (rawTier && typeof rawTier === 'object') {
+      return rawTier.name || (rawTier.tierLevel !== undefined ? `Tier ${rawTier.tierLevel}` : null);
+    }
+    if (typeof rawTier === 'string' && rawTier.trim()) {
+      const matched = tiersList.find(t => (t._id || t.id) === rawTier.trim());
+      if (matched) return matched.name || (matched.tierLevel !== undefined ? `Tier ${matched.tierLevel}` : null);
+      if (!/^[a-f\d]{24}$/i.test(rawTier.trim())) return rawTier.trim();
+    }
+    return agent.raw?.tierName || null;
   };
 
   // Lead Status Badge UI
@@ -1760,7 +1686,6 @@ export default function RealtorManagement() {
 
     // Account Status
     setFormStatus(normalizeStatus(raw.status || agent.status));
-    setFormIsActive(raw.isActive !== undefined ? Boolean(raw.isActive) : (agent.isActive !== undefined ? Boolean(agent.isActive) : true));
     setFormStatusReason(raw.rejectionReason || agent.rejectionReason || '');
 
     // Agency Assign / Remove
@@ -1828,7 +1753,6 @@ export default function RealtorManagement() {
         }
 
         if (fullData.status) setFormStatus(normalizeStatus(fullData.status));
-        if (fullData.isActive !== undefined) setFormIsActive(Boolean(fullData.isActive));
         if (fullData.rejectionReason) setFormStatusReason(fullData.rejectionReason);
 
         const fetchedAgencyObj = fullData.agency && typeof fullData.agency === 'object' ? fullData.agency : null;
@@ -1914,7 +1838,6 @@ export default function RealtorManagement() {
 
       // Account Status
       formData.append('status', formStatus);
-      formData.append('isActive', String(formIsActive));
       if (formStatusReason.trim()) {
         formData.append('reason', formStatusReason.trim());
         formData.append('rejectionReason', formStatusReason.trim());
@@ -2028,7 +1951,6 @@ export default function RealtorManagement() {
             license: formAeiNumber || formIdNumber || formEmployeeId,
             licenseNumber: formAeiNumber || formIdNumber || formEmployeeId,
             status: formStatus || a.status,
-            isActive: formIsActive,
             profileImage: updatedObj?.profileImage || (formProfileImageFile ? formProfileImagePreview : formProfileImageUrl || a.profileImage)
           };
         }
@@ -2507,6 +2429,7 @@ export default function RealtorManagement() {
               <tr>
                 <th>Agent Profile</th>
                 <th>Brokerage Firm</th>
+                <th>Tier</th>
                 {/* <th>License ID</th> */}
                 <th>Status</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
@@ -2515,7 +2438,7 @@ export default function RealtorManagement() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="5" style={{ textAlign: 'center', padding: '3.5rem 1rem', color: 'var(--text-muted)' }}>
+                  <td colSpan="6" style={{ textAlign: 'center', padding: '3.5rem 1rem', color: 'var(--text-muted)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.75rem' }}>
                       <Loader2 className="animate-spin" size={20} color="var(--primary)" />
                       <span>Loading registered realtors from server...</span>
@@ -2566,7 +2489,27 @@ export default function RealtorManagement() {
                       </td>
                       {/* <td style={{ fontFamily: 'monospace', fontSize: '0.85rem' }}>{safeRenderText(agent.license || agent.licenseNumber)}</td> */}
                       <td>
-                        {renderStatusBadge(agent.status, agent.isActive)}
+                        {(() => {
+                          const tierLabel = getAgentTierLabel(agent);
+                          return tierLabel ? (
+                            <span
+                              className="badge badge-warning"
+                              style={{
+                                fontSize: '0.72rem',
+                                padding: '0.2rem 0.55rem',
+                                fontWeight: 700,
+                                whiteSpace: 'nowrap'
+                              }}
+                            >
+                              {tierLabel}
+                            </span>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>—</span>
+                          );
+                        })()}
+                      </td>
+                      <td>
+                        {renderStatusBadge(agent.status)}
                       </td>
                       <td>
                         <div className="realtor-actions-cell">
@@ -2658,7 +2601,7 @@ export default function RealtorManagement() {
                 })
               ) : (
                 <tr>
-                  <td colSpan="5" style={{ textAlign: 'center', padding: '3.5rem 1rem' }}>
+                  <td colSpan="6" style={{ textAlign: 'center', padding: '3.5rem 1rem' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
                       <Building size={38} style={{ color: 'var(--text-muted)', opacity: 0.45, marginBottom: '0.25rem' }} />
                       <p style={{ fontWeight: 600, fontSize: '0.95rem', color: 'var(--text-primary)', margin: 0 }}>
@@ -2733,7 +2676,7 @@ export default function RealtorManagement() {
                         )}
                       </div>
                     </div>
-                    {renderStatusBadge(agent.status, agent.isActive)}
+                    {renderStatusBadge(agent.status)}
                   </div>
 
                   {/* Agency & License Grid */}
@@ -2756,10 +2699,19 @@ export default function RealtorManagement() {
                         </span>
                       )}
                     </div>
-                    {/* <div>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'block' }}>License ID</span>
-                      <span style={{ fontFamily: 'monospace', fontWeight: 600, color: 'var(--text-primary)' }}>{safeRenderText(agent.license || agent.licenseNumber, '—')}</span>
-                    </div> */}
+                    <div>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'block' }}>Tier</span>
+                      {(() => {
+                        const tierLabel = getAgentTierLabel(agent);
+                        return tierLabel ? (
+                          <span className="badge badge-warning" style={{ fontSize: '0.68rem', padding: '0.1rem 0.45rem', fontWeight: 700, marginTop: '0.15rem', display: 'inline-block' }}>
+                            {tierLabel}
+                          </span>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>—</span>
+                        );
+                      })()}
+                    </div>
                   </div>
 
                   {/* Action Buttons Row */}
@@ -3271,22 +3223,6 @@ export default function RealtorManagement() {
                                   </div>
 
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                                    {aiSheet.leadScore !== undefined && aiSheet.leadScore !== null && (
-                                      <span style={{
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: '0.25rem',
-                                        padding: '0.15rem 0.55rem',
-                                        borderRadius: '9999px',
-                                        fontSize: '0.68rem',
-                                        fontWeight: 700,
-                                        background: 'rgba(10, 31, 57, 0.08)',
-                                        color: 'var(--text-primary)',
-                                        border: '1px solid rgba(10, 31, 57, 0.14)'
-                                      }}>
-                                        Score: {aiSheet.leadScore}/100
-                                      </span>
-                                    )}
                                     {aiSheet.leadQuality && renderLeadQualityBadge(aiSheet.leadQuality)}
                                   </div>
                                 </div>
@@ -3572,7 +3508,6 @@ export default function RealtorManagement() {
                         ) : 'Not specified'}
                       </p>
                       <p><strong style={{ color: 'var(--text-secondary)' }}>Role:</strong> <span style={{ textTransform: 'capitalize' }}>{detailedAgent.role || 'Agent'}</span></p>
-                      <p><strong style={{ color: 'var(--text-secondary)' }}>Operational Status:</strong> <span style={{ fontWeight: 600, color: (detailedAgent.isActive ?? true) ? 'var(--success)' : 'var(--danger)' }}>{(detailedAgent.isActive ?? true) ? 'Active' : 'Disabled'}</span></p>
                       <p><strong style={{ color: 'var(--text-secondary)' }}>Preferred Language:</strong> <span style={{ textTransform: 'capitalize' }}>{detailedAgent.preferredLanguage || 'English'}</span></p>
                       <p><strong style={{ color: 'var(--text-secondary)' }}>Preferred Currency:</strong> <span style={{ textTransform: 'capitalize' }}>{detailedAgent.preferredCurrency || 'Dollar'}</span></p>
                       <p><strong style={{ color: 'var(--text-secondary)' }}>Registered On:</strong> {detailedAgent.createdAt ? new Date(detailedAgent.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'N/A'}</p>
@@ -4337,18 +4272,6 @@ export default function RealtorManagement() {
                       <option value="approved">Approved</option>
                       <option value="rejected">Rejected</option>
                       <option value="suspended">Suspended</option>
-                    </select>
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label">Is Active</label>
-                    <select
-                      className="form-control form-select"
-                      value={formIsActive ? 'true' : 'false'}
-                      onChange={(e) => setFormIsActive(e.target.value === 'true')}
-                    >
-                      <option value="true">Active (true)</option>
-                      <option value="false">Inactive (false)</option>
                     </select>
                   </div>
 

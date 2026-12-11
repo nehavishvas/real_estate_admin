@@ -584,6 +584,12 @@ export default function AgencyManagement() {
 
       const detailed = res.data?.data?.agency || res.data?.data || res.data?.agency || res.data;
       if (detailed && typeof detailed === 'object') {
+        const siblingTier = res.data?.data?.tier || res.data?.tier;
+        if (siblingTier && typeof siblingTier === 'object') {
+          detailed.tier = typeof detailed.tier === 'object'
+            ? { ...siblingTier, ...detailed.tier, conversionAndLeads: { ...siblingTier.conversionAndLeads, ...detailed.tier?.conversionAndLeads } }
+            : siblingTier;
+        }
         // Also fetch live sync status from GET /api/admin/agency/{id}/sync-status
         try {
           const syncRes = await axios.get(`${baseUrl}/admin/agency/${agencyId}/sync-status`, { headers });
@@ -3019,7 +3025,7 @@ export default function AgencyManagement() {
                     gap: '0.65rem'
                   }}>
                     {/* Call Center Phone */}
-                    <div style={{ padding: '0.75rem', borderRadius: 'var(--radius-sm)', background: 'rgba(0,0,0,0.02)', border: '1px solid var(--border-color)' }}>
+                    {/* <div style={{ padding: '0.75rem', borderRadius: 'var(--radius-sm)', background: 'rgba(0,0,0,0.02)', border: '1px solid var(--border-color)' }}>
                       <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                         <Phone size={12} style={{ color: 'var(--primary)' }} /> Call Center Phone
                       </div>
@@ -3033,7 +3039,7 @@ export default function AgencyManagement() {
                       ) : (
                         <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>—</div>
                       )}
-                    </div>
+                    </div> */}
 
                     {/* Corporate WhatsApp */}
                     <div style={{ padding: '0.75rem', borderRadius: 'var(--radius-sm)', background: 'rgba(0,0,0,0.02)', border: '1px solid var(--border-color)' }}>
@@ -3055,7 +3061,7 @@ export default function AgencyManagement() {
                     </div>
 
                     {/* Corporate Email */}
-                    <div style={{ padding: '0.75rem', borderRadius: 'var(--radius-sm)', background: 'rgba(0,0,0,0.02)', border: '1px solid var(--border-color)' }}>
+                    {/* <div style={{ padding: '0.75rem', borderRadius: 'var(--radius-sm)', background: 'rgba(0,0,0,0.02)', border: '1px solid var(--border-color)' }}>
                       <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                         <Mail size={12} style={{ color: 'var(--primary)' }} /> Corporate Email
                       </div>
@@ -3069,7 +3075,7 @@ export default function AgencyManagement() {
                       ) : (
                         <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>—</div>
                       )}
-                    </div>
+                    </div> */}
 
                     {/* Website */}
                     <div style={{ padding: '0.75rem', borderRadius: 'var(--radius-sm)', background: 'rgba(0,0,0,0.02)', border: '1px solid var(--border-color)' }}>
@@ -3231,114 +3237,99 @@ export default function AgencyManagement() {
                 </div>
 
                 {/* Tier Breakdown Card */}
-                <div>
-                  <h4 style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.45rem' }}>
-                    Subscription Tier & Privileges
-                  </h4>
-                  <div style={{
-                    background: 'linear-gradient(135deg, rgba(250, 179, 25, 0.08) 0%, rgba(255,255,255,0.95) 100%)',
-                    border: '1px solid rgba(250, 179, 25, 0.35)',
-                    borderRadius: 'var(--radius-md)',
-                    padding: '1.25rem'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                      <div>
-                        <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                          <span>{activeAgency.tier?.name || 'Tier 1 — Basic'}</span>
-                          {activeAgency.tier?.uiAppearance?.badgeType && (
-                            <span className="badge badge-warning" style={{ fontSize: '0.65rem' }}>
-                              {String(activeAgency.tier.uiAppearance.badgeType).replace(/_/g, ' ')}
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.2rem' }}>
-                          <span>Level: {activeAgency.tier?.tierLevel || 1}</span>
-                          <span>•</span>
-                          <span>
-                            {activeAgency.tier?.finalPrice !== undefined ? (
-                              <>
-                                <strong style={{ color: 'var(--text-primary)' }}>${activeAgency.tier.finalPrice}</strong>
-                                {activeAgency.tier.price && activeAgency.tier.price !== activeAgency.tier.finalPrice && (
-                                  <span style={{ textDecoration: 'line-through', color: 'var(--text-muted)', marginLeft: '0.35rem' }}>${activeAgency.tier.price}</span>
-                                )}
-                                <span> {activeAgency.tier.currency || 'USD'}/mo</span>
-                              </>
-                            ) : (
-                              `$${activeAgency.tier?.price || 0} USD/mo`
-                            )}
+                {/* Subscription Tier & Privileges */}
+                {(() => {
+                  const rawTier =
+                    (activeAgency.tier && typeof activeAgency.tier === 'object' ? activeAgency.tier : null) ||
+                    (selectedAgency?.tier && typeof selectedAgency.tier === 'object' ? selectedAgency.tier : null) ||
+                    null;
+                  const tierId =
+                    rawTier?._id ||
+                    rawTier?.id ||
+                    (typeof activeAgency.tier === 'string' ? activeAgency.tier : null) ||
+                    (typeof selectedAgency?.tier === 'string' ? selectedAgency.tier : null);
+                  const matchedFromList =
+                    tiersList.find(t => (tierId && (t._id || t.id) === tierId) || (rawTier?.tierLevel && t.tierLevel === rawTier.tierLevel)) ||
+                    null;
+                  const tierObj = (rawTier || matchedFromList)
+                    ? {
+                        ...matchedFromList,
+                        ...rawTier,
+                        pricing: { ...matchedFromList?.pricing, ...rawTier?.pricing },
+                        searchAndAI: { ...matchedFromList?.searchAndAI, ...rawTier?.searchAndAI },
+                        uiAppearance: { ...matchedFromList?.uiAppearance, ...rawTier?.uiAppearance },
+                        conversionAndLeads: { ...matchedFromList?.conversionAndLeads, ...rawTier?.conversionAndLeads }
+                      }
+                    : null;
+
+                  const currency = tierObj?.pricing?.currency || tierObj?.currency || 'USD';
+                  const monthlyPrice = tierObj?.pricing?.monthlyPrice ?? tierObj?.price ?? 0;
+                  const yearlyOriginalPrice = tierObj?.pricing?.yearlyOriginalPrice ?? Number((monthlyPrice * 12).toFixed(2));
+                  const yearlyPrice = tierObj?.pricing?.yearlyPrice ?? yearlyOriginalPrice;
+                  const yearlySavings = tierObj?.pricing?.yearlySavings ?? Math.max(0, Number((yearlyOriginalPrice - yearlyPrice).toFixed(2)));
+                  const freeMonths = tierObj?.pricing?.freeMonths ?? tierObj?.freeMonths ?? 0;
+
+                  return (
+                    <div>
+                      <h4 style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.45rem' }}>
+                        Subscription Tier & Privileges
+                      </h4>
+                      <div style={{
+                        background: 'linear-gradient(135deg, rgba(250, 179, 25, 0.08) 0%, rgba(255,255,255,0.95) 100%)',
+                        border: '1px solid rgba(250, 179, 25, 0.35)',
+                        borderRadius: 'var(--radius-md)',
+                        padding: '1.25rem'
+                      }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                          <div>
+                            <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                              <span>{tierObj?.name || 'Tier 1 — Basic'}</span>
+                              {tierObj?.uiAppearance?.badgeType && (
+                                <span className="badge badge-warning" style={{ fontSize: '0.65rem' }}>
+                                  {String(tierObj.uiAppearance.badgeType).replace(/_/g, ' ')}
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.45rem', marginTop: '0.25rem', flexWrap: 'wrap' }}>
+                              <span>Level: {tierObj?.tierLevel || 1}</span>
+                              <span>•</span>
+                              <span>
+                                Monthly: <strong style={{ color: 'var(--text-primary)' }}>{monthlyPrice === 0 ? 'Free' : `$${monthlyPrice} ${currency}`}</strong>
+                              </span>
+                              {yearlyPrice > 0 && (
+                                <>
+                                  <span>•</span>
+                                  <span>
+                                    Yearly: <strong style={{ color: '#059669' }}>${yearlyPrice} {currency}</strong>
+                                    {yearlyOriginalPrice > yearlyPrice && (
+                                      <span style={{ textDecoration: 'line-through', color: 'var(--text-muted)', marginLeft: '0.3rem' }}>
+                                        ${yearlyOriginalPrice}
+                                      </span>
+                                    )}
+                                  </span>
+                                </>
+                              )}
+                              {yearlySavings > 0 && (
+                                <span className="badge badge-success" style={{ fontSize: '0.65rem', padding: '0.1rem 0.4rem' }}>
+                                  Save ${yearlySavings}{freeMonths > 0 ? ` • ${freeMonths}m free` : ''}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <span className={`badge ${tierObj?.isActive === false ? 'badge-secondary' : 'badge-warning'}`} style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem' }}>
+                            {tierObj?.isActive === false ? 'Inactive Plan' : 'Active Plan'}
                           </span>
-                          {activeAgency.tier?.discountPercentage > 0 && (
-                            <span className="badge badge-success" style={{ fontSize: '0.65rem', padding: '0.1rem 0.4rem' }}>
-                              {activeAgency.tier.discountPercentage}% OFF
-                            </span>
-                          )}
                         </div>
-                      </div>
-                      <span className="badge badge-warning" style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem' }}>
-                        Active Plan
-                      </span>
-                    </div>
 
-                    {activeAgency.tier?.description && (
-                      <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', margin: '0 0 0.85rem 0', whiteSpace: 'pre-line', lineHeight: '1.45' }}>
-                        {activeAgency.tier.description}
-                      </p>
-                    )}
-
-                    {/* Feature Matrix */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.65rem', fontSize: '0.78rem' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--text-secondary)' }}>
-                        <Check size={14} style={{ color: 'var(--success)' }} />
-                        <span>Search Weight: {activeAgency.tier?.searchAndAI?.searchPriorityWeight ?? 1}x</span>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--text-secondary)' }}>
-                        {activeAgency.tier?.conversionAndLeads?.whatapps_button ? (
-                          <Check size={14} style={{ color: 'var(--success)' }} />
-                        ) : (
-                          <X size={14} style={{ color: 'var(--text-muted)' }} />
+                        {tierObj?.description && (
+                          <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', margin: 0, whiteSpace: 'pre-line', lineHeight: '1.45' }}>
+                            {tierObj.description}
+                          </p>
                         )}
-                        <span>WhatsApp Leads Button</span>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--text-secondary)' }}>
-                        {activeAgency.tier?.uiAppearance?.hasCardHighlight ? (
-                          <Check size={14} style={{ color: 'var(--success)' }} />
-                        ) : (
-                          <X size={14} style={{ color: 'var(--text-muted)' }} />
-                        )}
-                        <span>Card Highlight Effect</span>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--text-secondary)' }}>
-                        {activeAgency.tier?.uiAppearance?.enableShimmerAnimation ? (
-                          <Check size={14} style={{ color: 'var(--success)' }} />
-                        ) : (
-                          <X size={14} style={{ color: 'var(--text-muted)' }} />
-                        )}
-                        <span>Shimmer Animation</span>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--text-secondary)' }}>
-                        {activeAgency.tier?.conversionAndLeads?.external_webview ? (
-                          <Check size={14} style={{ color: 'var(--success)' }} />
-                        ) : (
-                          <X size={14} style={{ color: 'var(--text-muted)' }} />
-                        )}
-                        <span>External Webview</span>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--text-secondary)' }}>
-                        {activeAgency.tier?.conversionAndLeads?.enableNativeLeadNotifications ? (
-                          <Check size={14} style={{ color: 'var(--success)' }} />
-                        ) : (
-                          <X size={14} style={{ color: 'var(--text-muted)' }} />
-                        )}
-                        <span>Native Lead Notifications</span>
                       </div>
                     </div>
-                  </div>
-                </div>
+                  );
+                })()}
 
                 {/* Agent Seats Breakdown */}
                 <div>
